@@ -40,8 +40,16 @@ func TestHappyPath(t *testing.T) {
 	if err != nil || string(gotFull) != wantFull {
 		t.Fatalf("fullchain.pem mismatch: %v", err)
 	}
+	wantComb := wantFull + b1.Key
+	gotComb, err := os.ReadFile(filepath.Join(verDir, "combined.pem"))
+	if err != nil || string(gotComb) != wantComb {
+		t.Fatalf("combined.pem mismatch: %v", err)
+	}
 	if fi, _ := os.Stat(filepath.Join(verDir, "key.pem")); fi.Mode().Perm() != 0o600 {
 		t.Fatalf("key mode = %v", fi.Mode().Perm())
+	}
+	if fi, _ := os.Stat(filepath.Join(verDir, "combined.pem")); fi.Mode().Perm() != 0o600 {
+		t.Fatalf("combined mode = %v", fi.Mode().Perm())
 	}
 	if got, want := e.runner.Calls(), []string{"nginx -t", "systemctl restart nginx"}; strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("runner calls = %v, want %v", got, want)
@@ -369,6 +377,61 @@ func TestFullchainPathAndCertRootOverride(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(altRoot, testFQDN, "versions", fp1, "fullchain.pem")); err != nil {
 		t.Fatalf("version fullchain missing: %v", err)
+	}
+}
+
+func TestCombinedPathPublish(t *testing.T) {
+	e := newEnv(t)
+	localPath := filepath.Join(e.stateDir, "agent.local.cfg")
+	lc := agentcfg.DefaultLocal()
+	lc.Service = agentcfg.ServiceHAProxy
+	lc.Verify.Command = []string{"haproxy", "-f", "/etc/haproxy/haproxy.cfg", "-c"}
+	lc.Restart = agentcfg.Restart{Type: "systemd", Name: "haproxy", ReloadOnly: true}
+	lc.CombinedPath = "{domain}.pem"
+	raw, err := agentcfg.CanonicalLocalJSON(lc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(e.stateDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(localPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e.seedKey()
+	fp1, b1 := e.srv.addCert(t, testFQDN, inWindowTime.Add(90*24*time.Hour))
+	e.srv.assign(Assignment{FQDN: testFQDN, Fingerprint: fp1})
+
+	opts := Options{
+		Bootstrap: config.AgentBootstrap{
+			ServerURL: e.srv.URL, CertRoot: e.certRoot, StateDir: e.stateDir,
+			LocalConfigPath: localPath, Once: true,
+		},
+		Clock:  e.clock,
+		Runner: e.runner,
+		Sleep:  func(context.Context, time.Duration) error { return nil },
+	}
+	a, err := New(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Run(context.Background()); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+
+	wantComb := b1.Cert + b1.Chain + b1.Key
+	pub := filepath.Join(e.certRoot, testFQDN+".pem")
+	got, err := os.ReadFile(pub)
+	if err != nil || string(got) != wantComb {
+		t.Fatalf("published combined: %v got %q", err, got)
+	}
+	verComb := filepath.Join(e.certRoot, testFQDN, "versions", fp1, "combined.pem")
+	if fi, err := os.Stat(verComb); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("combined mode: %v %v", fi, err)
+	}
+	link, err := os.Readlink(pub)
+	if err != nil || filepath.Clean(link) != filepath.Clean(verComb) {
+		t.Fatalf("combined link = %q, want %q (%v)", link, verComb, err)
 	}
 }
 

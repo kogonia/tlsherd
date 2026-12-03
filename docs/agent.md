@@ -111,6 +111,7 @@ If the active file is missing/corrupt, the agent loads `.prev` (WARN) or empty
 | `cert_root` | Cert root | Overrides `TLSHERD_CERT_ROOT` |
 | `cert_path` / `key_path` / `chain_path` | Extra publish paths | Leaf / key / intermediates (`{domain}` ok) |
 | `fullchain_path` | Extra fullchain path | Leaf+chain (use for nginx `ssl_certificate`) |
+| `combined_path` | Extra combined path | Leaf+chain+key (use for HAProxy `crt`) |
 | `strict_cert_check` | (optional) | Overrides schedule `strict_cert_check` when set |
 
 ### Web service × start method
@@ -167,7 +168,7 @@ On-disk layout under cert root (default `/etc/tls`):
 
 ```text
 <cert_root>/<fqdn>/
-  versions/<fingerprint>/{cert,key,chain,fullchain}.pem
+  versions/<fingerprint>/{cert,key,chain,fullchain,combined}.pem
   current/   → versions/<fingerprint>/          # or a real directory in copy mode
   backups/<timestamp>/                          # pre-apply snapshot
 ```
@@ -175,13 +176,17 @@ On-disk layout under cert root (default `/etc/tls`):
 | Field | Meaning |
 | --- | --- |
 | `mode` | `symlink` (default) or `copy` |
-| `cert_name` / `key_name` / `chain_name` / `fullchain_name` | Filenames inside `versions/` and `current/` |
+| `cert_name` / `key_name` / `chain_name` / `fullchain_name` / `combined_name` | Filenames inside `versions/` and `current/` |
 | `subdir` | Optional subdirectory under the domain tree |
 | `owner` | Optional `user[:group]` after write |
 | `dir_mode` / `key_mode` / `cert_mode` | Octal permission strings |
 
 `fullchain.pem` is always written (leaf, or leaf+intermediates). Nginx should use
 fullchain (or `fullchain_path`), not leaf alone.
+
+`combined.pem` is written when a private key is present (leaf+intermediates+key,
+mode `key_mode`). HAProxy `bind … ssl crt` should use combined (or
+`combined_path`).
 
 **`mode: symlink`** — write PEMs under `versions/<fp>/`, point `current` (and optional
 extra paths) with symlinks.
@@ -190,9 +195,9 @@ extra paths) with symlinks.
 files (use when the consumer cannot follow symlinks).
 
 If the assigned fingerprint is already installed but extra publish paths are
-missing or stale (for example after adding `fullchain_path` / `key_path` in
-local config), the agent **re-applies** on the next poll so those paths catch up
-(including verify/restart).
+missing or stale (for example after adding `fullchain_path` / `combined_path` /
+`key_path` in local config), the agent **re-applies** on the next poll so those
+paths catch up (including verify/restart).
 
 Domain assignment paths / `restart_override` from the UI still apply as a **last
 overlay** for that domain only.
@@ -224,6 +229,7 @@ overlay** for that domain only.
     "key_name": "key.pem",
     "chain_name": "chain.pem",
     "fullchain_name": "fullchain.pem",
+    "combined_name": "combined.pem",
     "dir_mode": "0750",
     "key_mode": "0600",
     "cert_mode": "0644"
@@ -242,6 +248,45 @@ Nginx:
 ssl_certificate     /cert/example.com.crt;   # fullchain published by agent
 ssl_certificate_key /cert/example.com.key;
 ```
+
+### HAProxy + systemd
+
+```json
+{
+  "service": "haproxy",
+  "cert_root": "/cert",
+  "combined_path": "{domain}.pem",
+  "verify": {
+    "command": ["haproxy", "-f", "/etc/haproxy/haproxy.cfg", "-c"],
+    "timeout": "30s"
+  },
+  "restart": {
+    "type": "systemd",
+    "name": "haproxy",
+    "reload_only": true
+  },
+  "install": {
+    "mode": "symlink",
+    "cert_name": "cert.pem",
+    "key_name": "key.pem",
+    "chain_name": "chain.pem",
+    "fullchain_name": "fullchain.pem",
+    "combined_name": "combined.pem",
+    "dir_mode": "0750",
+    "key_mode": "0600",
+    "cert_mode": "0644"
+  }
+}
+```
+
+HAProxy:
+
+```
+frontend https_443
+    bind *:443 ssl crt /cert/example.com.pem
+```
+
+(`/cert/example.com.pem` is leaf+chain+key published via `combined_path`.)
 
 ### nginx + docker
 
@@ -269,6 +314,7 @@ Container name `web`, soft reload inside the container:
     "key_name": "key.pem",
     "chain_name": "chain.pem",
     "fullchain_name": "fullchain.pem",
+    "combined_name": "combined.pem",
     "dir_mode": "0750",
     "key_mode": "0600",
     "cert_mode": "0644"
@@ -306,6 +352,7 @@ the agent wrote under `cert_root`.
     "key_name": "key.pem",
     "chain_name": "chain.pem",
     "fullchain_name": "fullchain.pem",
+    "combined_name": "combined.pem",
     "dir_mode": "0750",
     "key_mode": "0600",
     "cert_mode": "0644"

@@ -91,6 +91,7 @@ type Assignment struct {
 	KeyPath       string            `json:"key_path,omitempty"`
 	ChainPath     string            `json:"chain_path,omitempty"`
 	FullchainPath string            `json:"fullchain_path,omitempty"`
+	CombinedPath  string            `json:"combined_path,omitempty"`
 	Restart       *agentcfg.Restart `json:"restart_override,omitempty"`
 
 	// clientCert marks an mtls_client managed certificate (never decoded from JSON).
@@ -109,6 +110,7 @@ type ClientCertAssignment struct {
 	KeyPath       string            `json:"key_path,omitempty"`
 	ChainPath     string            `json:"chain_path,omitempty"`
 	FullchainPath string            `json:"fullchain_path,omitempty"`
+	CombinedPath  string            `json:"combined_path,omitempty"`
 	Restart       *agentcfg.Restart `json:"restart_override,omitempty"`
 }
 
@@ -116,8 +118,8 @@ func (c ClientCertAssignment) assignment() Assignment {
 	return Assignment{
 		FQDN: c.Name, Fingerprint: c.Fingerprint, NotAfter: c.NotAfter, DeployASAP: c.DeployASAP,
 		InstallMode: c.InstallMode, CertPath: c.CertPath, KeyPath: c.KeyPath,
-		ChainPath: c.ChainPath, FullchainPath: c.FullchainPath, Restart: c.Restart,
-		clientCert: true,
+		ChainPath: c.ChainPath, FullchainPath: c.FullchainPath, CombinedPath: c.CombinedPath,
+		Restart: c.Restart, clientCert: true,
 	}
 }
 

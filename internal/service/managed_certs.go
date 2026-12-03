@@ -130,6 +130,7 @@ type ManagedCertServerInput struct {
 	KeyPath         string
 	ChainPath       string
 	FullchainPath   string
+	CombinedPath    string
 	RestartOverride json.RawMessage
 }
 
@@ -941,6 +942,7 @@ func (s *Services) UpsertManagedCertServer(ctx context.Context, actor *domain.Us
 	restart, err := validateInstallAssignment(in.InstallMode, map[string]string{
 		"cert_path": in.CertPath, "key_path": in.KeyPath,
 		"chain_path": in.ChainPath, "fullchain_path": in.FullchainPath,
+		"combined_path": in.CombinedPath,
 	}, in.RestartOverride)
 	if err != nil {
 		return nil, err
@@ -948,7 +950,8 @@ func (s *Services) UpsertManagedCertServer(ctx context.Context, actor *domain.Us
 	ms := &domain.ManagedCertServer{
 		ManagedCertID: id, ServerID: serverID, InstallMode: in.InstallMode,
 		CertPath: in.CertPath, KeyPath: in.KeyPath, ChainPath: in.ChainPath,
-		FullchainPath: in.FullchainPath, RestartOverride: restart,
+		FullchainPath: in.FullchainPath, CombinedPath: in.CombinedPath,
+		RestartOverride: restart,
 	}
 	err = s.Store.Tx(ctx, func(tx store.Store) error {
 		mc, err := tx.GetManagedCertificate(ctx, id)

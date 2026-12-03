@@ -39,6 +39,7 @@ type LocalConfig struct {
 	KeyPath       string  `json:"key_path,omitempty"`
 	ChainPath     string  `json:"chain_path,omitempty"`
 	FullchainPath string  `json:"fullchain_path,omitempty"` // extra leaf+chain publish (nginx ssl_certificate)
+	CombinedPath  string  `json:"combined_path,omitempty"`  // extra leaf+chain+key publish (HAProxy crt)
 	// StrictCertCheck overrides server Config when non-nil.
 	StrictCertCheck *bool `json:"strict_cert_check,omitempty"`
 }
@@ -325,6 +326,9 @@ func MergeLocal(base, patch LocalConfig) LocalConfig {
 	if patch.FullchainPath != "" {
 		out.FullchainPath = patch.FullchainPath
 	}
+	if patch.CombinedPath != "" {
+		out.CombinedPath = patch.CombinedPath
+	}
 	if patch.StrictCertCheck != nil {
 		v := *patch.StrictCertCheck
 		out.StrictCertCheck = &v
@@ -344,7 +348,7 @@ func (lc LocalConfig) IsConfigured() bool {
 	if lc.Restart.Name != "" || len(lc.Restart.Command) > 0 || lc.Restart.Type == "docker" || lc.Restart.Type == "exec" {
 		return true
 	}
-	if lc.CertRoot != "" || lc.CertPath != "" || lc.KeyPath != "" || lc.ChainPath != "" || lc.FullchainPath != "" {
+	if lc.CertRoot != "" || lc.CertPath != "" || lc.KeyPath != "" || lc.ChainPath != "" || lc.FullchainPath != "" || lc.CombinedPath != "" {
 		return true
 	}
 	if lc.StrictCertCheck != nil {

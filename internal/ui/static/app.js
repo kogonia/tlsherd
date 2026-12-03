@@ -1592,6 +1592,7 @@
         key_path: input('key_path', initial.key_path || '', {placeholder: 'e.g. {domain}.key'}),
         chain_path: input('chain_path', initial.chain_path || '', {placeholder: 'intermediates, e.g. {domain}-chain.pem'}),
         fullchain_path: input('fullchain_path', initial.fullchain_path || '', {placeholder: 'leaf+chain, e.g. {domain}.crt'}),
+        combined_path: input('combined_path', initial.combined_path || '', {placeholder: 'leaf+chain+key, e.g. {domain}.pem'}),
       };
       const restart = h('textarea', {name: 'restart_override', rows: 3, placeholder: '{"type":"systemd","name":"nginx","reload_only":true}'}, '');
       if (initial.restart_override) restart.value = json(initial.restart_override);
@@ -1605,8 +1606,9 @@
           field('Leaf path', inputs.cert_path),
           field('Key path', inputs.key_path),
           field('Chain path', inputs.chain_path),
-          field('Fullchain path', inputs.fullchain_path)),
-        h('p', {class: 'help'}, 'Optional per-domain publish paths under cert_root ({domain} ok). Blank = agent local defaults. For nginx flat files: Fullchain={domain}.crt, Key={domain}.key.'),
+          field('Fullchain path', inputs.fullchain_path),
+          field('Combined path', inputs.combined_path)),
+        h('p', {class: 'help'}, 'Optional per-domain publish paths under cert_root ({domain} ok). Blank = agent local defaults. Nginx: Fullchain={domain}.crt, Key={domain}.key. HAProxy: Combined={domain}.pem.'),
         field('Restart override (JSON, optional)', restart,
           'Optional per-domain override of the agent local restart section. Prefer editing Agent local config on the server page.'),
         h('p', null, btns(
@@ -1622,6 +1624,7 @@
           key_path: inputs.key_path.value.trim(),
           chain_path: inputs.chain_path.value.trim(),
           fullchain_path: inputs.fullchain_path.value.trim(),
+          combined_path: inputs.combined_path.value.trim(),
         };
         if (restart.value.trim()) {
           try { body.restart_override = JSON.parse(restart.value); }
@@ -1689,6 +1692,7 @@
           a.install_mode || muted('default'),
           a.cert_path || muted('default'), a.key_path || muted('default'),
           a.chain_path || muted('default'), a.fullchain_path || muted('default'),
+          a.combined_path || muted('default'),
           a.restart_override ? code(JSON.stringify(a.restart_override)) : muted('none'),
           btns(
             button('Edit', () => openEdit(a)),
@@ -1701,7 +1705,7 @@
 
       return section('Servers & paths',
         h('div', {class: 'toolbar'}, button('Add server', openAdd, 'primary')),
-        table(['Server', 'Mode', 'Cert', 'Key', 'Chain', 'Fullchain', 'Restart override', ''], rows, 'Not assigned to any server.'),
+        table(['Server', 'Mode', 'Cert', 'Key', 'Chain', 'Fullchain', 'Combined', 'Restart override', ''], rows, 'Not assigned to any server.'),
         editorHost);
     }
 
@@ -2006,6 +2010,7 @@
           a.cert_path || muted('default'),
           a.key_path || muted('default'),
           a.fullchain_path || muted('default'),
+          a.combined_path || muted('default'),
           d ? link('/domains/' + did, 'Edit paths →') : '',
         ];
       });
@@ -2040,7 +2045,7 @@
       return h('div', null,
         h('p', {class: 'muted'},
           'Domains deployed to this server. Path and install overrides are edited on the domain page; here you map or unmap domains.'),
-        table(['Domain', 'Mode', 'Cert', 'Key', 'Fullchain', ''], mappedRows, 'No domains mapped to this server.'),
+        table(['Domain', 'Mode', 'Cert', 'Key', 'Fullchain', 'Combined', ''], mappedRows, 'No domains mapped to this server.'),
         h('h3', null, 'Map domains'),
         h('div', {class: 'checks domain-map'},
           boxes.length ? boxes.map((x) => x.el) : muted('No domains available.')),
@@ -2152,11 +2157,13 @@
       const keyName = input('key_name', (src.install && src.install.key_name) || 'key.pem', {placeholder: 'key.pem'});
       const chainName = input('chain_name', (src.install && src.install.chain_name) || 'chain.pem', {placeholder: 'chain.pem'});
       const fullchainName = input('fullchain_name', (src.install && src.install.fullchain_name) || 'fullchain.pem', {placeholder: 'fullchain.pem'});
+      const combinedName = input('combined_name', (src.install && src.install.combined_name) || 'combined.pem', {placeholder: 'combined.pem'});
       const certRoot = input('cert_root', src.cert_root || '', {placeholder: 'e.g. /cert (overrides TLSHERD_CERT_ROOT)'});
       const certPath = input('cert_path', src.cert_path || '', {placeholder: 'leaf only, e.g. {domain}-leaf.crt'});
       const keyPath = input('key_path', src.key_path || '', {placeholder: 'e.g. {domain}.key'});
       const chainPath = input('chain_path', src.chain_path || '', {placeholder: 'intermediates, e.g. {domain}-chain.pem'});
       const fullchainPath = input('fullchain_path', src.fullchain_path || '', {placeholder: 'leaf+chain, e.g. {domain}.crt'});
+      const combinedPath = input('combined_path', src.combined_path || '', {placeholder: 'leaf+chain+key, e.g. {domain}.pem'});
       const strictCert = h('input', {type: 'checkbox', checked: src.strict_cert_check !== false});
       const confirmBox = h('input', {type: 'checkbox'});
 
@@ -2305,6 +2312,7 @@
             key_name: keyName.value.trim() || 'key.pem',
             chain_name: chainName.value.trim() || 'chain.pem',
             fullchain_name: fullchainName.value.trim() || 'fullchain.pem',
+            combined_name: combinedName.value.trim() || 'combined.pem',
             dir_mode: (src.install && src.install.dir_mode) || '0750',
             key_mode: (src.install && src.install.key_mode) || '0600',
             cert_mode: (src.install && src.install.cert_mode) || '0644',
@@ -2316,6 +2324,7 @@
           key_path: keyPath.value.trim(),
           chain_path: chainPath.value.trim(),
           fullchain_path: fullchainPath.value.trim(),
+          combined_path: combinedPath.value.trim(),
           strict_cert_check: strictCert.checked,
         };
       }
@@ -2355,8 +2364,9 @@
               field('Leaf (cert)', certName),
               field('Key', keyName),
               field('Chain', chainName),
-              field('Fullchain', fullchainName)),
-            h('span', {class: 'help'}, 'Names inside <fqdn>/versions/<fp>/ and current/. Fullchain is leaf+intermediates (nginx ssl_certificate).')),
+              field('Fullchain', fullchainName),
+              field('Combined', combinedName)),
+            h('span', {class: 'help'}, 'Names inside <fqdn>/versions/<fp>/ and current/. Fullchain is leaf+intermediates (nginx). Combined is leaf+intermediates+key (HAProxy crt).')),
           field('Cert root (working directory)', certRoot, 'Where the agent stores <fqdn>/versions and publishes extra paths. Default: TLSHERD_CERT_ROOT (/etc/tls).'),
           h('div', null,
             h('span', {class: 'field-group-title'}, 'Extra publish paths'),
@@ -2364,9 +2374,10 @@
               field('Leaf path', certPath),
               field('Key path', keyPath),
               field('Chain path', chainPath),
-              field('Fullchain path', fullchainPath)),
+              field('Fullchain path', fullchainPath),
+              field('Combined path', combinedPath)),
             h('span', {class: 'help'},
-              'Optional symlinks/copies under cert_root (templates may use {domain}). For flat nginx paths use Fullchain path={domain}.crt and Key path={domain}.key. Leave blank to only use <fqdn>/current/.')),
+              'Optional symlinks/copies under cert_root (templates may use {domain}). Nginx: Fullchain={domain}.crt + Key={domain}.key. HAProxy: Combined={domain}.pem. Leave blank to only use <fqdn>/current/.')),
           h('label', {class: 'check'}, strictCert, 'Validate certificate before install/reload (overrides server schedule when set)')),
         h('p', null, h('label', {class: 'check'}, confirmBox, 'I confirm queuing this local config for the agent to pull')),
         h('p', null, btns(save, resetAll)));
@@ -2699,12 +2710,14 @@
           key_path: input('key_path', initial.key_path || '', {placeholder: 'e.g. {domain}.key'}),
           chain_path: input('chain_path', initial.chain_path || '', {placeholder: 'intermediates, e.g. {domain}-chain.pem'}),
           fullchain_path: input('fullchain_path', initial.fullchain_path || '', {placeholder: 'leaf+chain, e.g. {domain}.crt'}),
+          combined_path: input('combined_path', initial.combined_path || '', {placeholder: 'leaf+chain+key, e.g. {domain}.pem'}),
         };
         const form = h('form', null,
           h('div', {class: 'row'}, field('Server', locked ? h('div', null, available[0].label) : sSel), field('Install mode', mode)),
           h('div', {class: 'row'},
             field('Leaf path', inputs.cert_path), field('Key path', inputs.key_path),
-            field('Chain path', inputs.chain_path), field('Fullchain path', inputs.fullchain_path)),
+            field('Chain path', inputs.chain_path), field('Fullchain path', inputs.fullchain_path),
+            field('Combined path', inputs.combined_path)),
           h('p', {class: 'help'}, 'Optional publish paths under cert_root ({domain} ok). Blank = agent local defaults.'),
           h('p', null, btns(
             h('button', {type: 'submit', class: 'primary'}, locked ? 'Save' : 'Add'),
@@ -2718,6 +2731,7 @@
             key_path: inputs.key_path.value.trim(),
             chain_path: inputs.chain_path.value.trim(),
             fullchain_path: inputs.fullchain_path.value.trim(),
+            combined_path: inputs.combined_path.value.trim(),
           };
           if (await act(form.querySelector('button[type=submit]'),
             () => api('PUT', base + '/servers/' + sid, body), 'Assignment saved')) reload();
@@ -2732,7 +2746,7 @@
           link('/servers/' + a.server_id, s ? serverLabel(s) : a.server_id),
           a.install_mode || muted('default'),
           a.cert_path || muted('default'), a.key_path || muted('default'),
-          a.fullchain_path || muted('default'),
+          a.fullchain_path || muted('default'), a.combined_path || muted('default'),
           btns(
             button('Edit', () => openEditor(a)),
             button('Remove', async (b) => {
@@ -2743,7 +2757,7 @@
       });
       return section('Servers',
         h('div', {class: 'toolbar'}, button('Add server', () => openEditor(null), 'primary')),
-        table(['Server', 'Mode', 'Cert', 'Key', 'Fullchain', ''], rows, 'Not assigned to any server.'),
+        table(['Server', 'Mode', 'Cert', 'Key', 'Fullchain', 'Combined', ''], rows, 'Not assigned to any server.'),
         editorHost);
     }
 

@@ -64,6 +64,7 @@ type DomainServerInput struct {
 	KeyPath         string
 	ChainPath       string
 	FullchainPath   string
+	CombinedPath    string
 	RestartOverride json.RawMessage
 }
 
@@ -601,6 +602,7 @@ func (s *Services) UpsertDomainServer(ctx context.Context, actor *domain.User, d
 	in.RestartOverride, err = validateInstallAssignment(in.InstallMode, map[string]string{
 		"cert_path": in.CertPath, "key_path": in.KeyPath,
 		"chain_path": in.ChainPath, "fullchain_path": in.FullchainPath,
+		"combined_path": in.CombinedPath,
 	}, in.RestartOverride)
 	if err != nil {
 		return nil, err
@@ -608,7 +610,8 @@ func (s *Services) UpsertDomainServer(ctx context.Context, actor *domain.User, d
 	ds := &domain.DomainServer{
 		DomainID: domainID, ServerID: serverID, InstallMode: in.InstallMode,
 		CertPath: in.CertPath, KeyPath: in.KeyPath, ChainPath: in.ChainPath,
-		FullchainPath: in.FullchainPath, RestartOverride: in.RestartOverride,
+		FullchainPath: in.FullchainPath, CombinedPath: in.CombinedPath,
+		RestartOverride: in.RestartOverride,
 	}
 	err = s.Store.Tx(ctx, func(tx store.Store) error {
 		if _, err := tx.GetDomain(ctx, domainID); err != nil {

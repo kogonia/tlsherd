@@ -140,7 +140,7 @@ func (a *Agent) processDomain(ctx context.Context, asg Assignment) error {
 // fetchValidated returns a parsed, validated bundle for the assignment. A local
 // versions/<fp> copy is revalidated via If-None-Match/304.
 func (a *Agent) fetchValidated(ctx context.Context, l layout, asg Assignment) (*certutil.Parsed, error) {
-	cn, kn, hn, _ := installSpec{inst: a.runtimeCFG().Install}.names()
+	cn, kn, hn, _, _ := installSpec{inst: a.runtimeCFG().Install}.names()
 	verDir := l.versionDir(asg.Fingerprint)
 	_, statErr := os.Stat(filepath.Join(verDir, kn))
 	haveLocal := statErr == nil
@@ -233,8 +233,8 @@ func (a *Agent) installMeta(asg Assignment) installSpec {
 	if s.mode == "" {
 		s.mode = "symlink"
 	}
-	cn, kn, hn, fn := s.names()
-	certPath, keyPath, chainPath, fullPath := asg.CertPath, asg.KeyPath, asg.ChainPath, asg.FullchainPath
+	cn, kn, hn, fn, bn := s.names()
+	certPath, keyPath, chainPath, fullPath, combPath := asg.CertPath, asg.KeyPath, asg.ChainPath, asg.FullchainPath, asg.CombinedPath
 	// The local target paths describe the served domain certificate; client
 	// certificates must never default onto them.
 	if !asg.clientCert {
@@ -250,8 +250,11 @@ func (a *Agent) installMeta(asg Assignment) installSpec {
 		if fullPath == "" {
 			fullPath = a.local.FullchainPath
 		}
+		if combPath == "" {
+			combPath = a.local.CombinedPath
+		}
 	}
-	for name, rel := range map[string]string{cn: certPath, kn: keyPath, hn: chainPath, fn: fullPath} {
+	for name, rel := range map[string]string{cn: certPath, kn: keyPath, hn: chainPath, fn: fullPath, bn: combPath} {
 		if rel == "" {
 			continue
 		}
@@ -270,6 +273,11 @@ func (a *Agent) spec(asg Assignment, p *certutil.Parsed) installSpec {
 	fullchain := append([]byte{}, p.CertPEM...)
 	fullchain = append(fullchain, p.ChainPEM...)
 	s.cert, s.key, s.chain, s.fullchain = p.CertPEM, p.KeyPEM, p.ChainPEM, fullchain
+	if len(p.KeyPEM) > 0 {
+		combined := append([]byte{}, fullchain...)
+		combined = append(combined, p.KeyPEM...)
+		s.combined = combined
+	}
 	return s
 }
 
@@ -280,15 +288,15 @@ func (a *Agent) extrasSatisfied(l layout, asg Assignment) bool {
 	if len(s.extra) == 0 {
 		return true
 	}
-	cn, kn, hn, fn := s.names()
+	cn, kn, hn, fn, bn := s.names()
 	verDir := l.versionDir(asg.Fingerprint)
-	for _, name := range []string{cn, kn, hn, fn} {
+	for _, name := range []string{cn, kn, hn, fn, bn} {
 		p, ok := s.extra[name]
 		if !ok {
 			continue
 		}
 		src := filepath.Join(verDir, name)
-		if name == hn {
+		if name == hn || name == bn {
 			if _, err := os.Stat(src); errors.Is(err, os.ErrNotExist) {
 				continue
 			}

@@ -280,6 +280,8 @@ func resetLocalField(lc agentcfg.LocalConfig, field string) (agentcfg.LocalConfi
 		lc.ChainPath = ""
 	case "fullchain_path":
 		lc.FullchainPath = ""
+	case "combined_path":
+		lc.CombinedPath = ""
 	case "cert_root":
 		lc.CertRoot = ""
 	case "strict_cert_check":

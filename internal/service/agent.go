@@ -37,6 +37,7 @@ type PollDomain struct {
 	KeyPath         string          `json:"key_path"`
 	ChainPath       string          `json:"chain_path"`
 	FullchainPath   string          `json:"fullchain_path"`
+	CombinedPath    string          `json:"combined_path"`
 	RestartOverride json.RawMessage `json:"restart_override,omitempty"`
 }
 
@@ -55,6 +56,7 @@ type ClientCertAssignment struct {
 	KeyPath         string          `json:"key_path"`
 	ChainPath       string          `json:"chain_path"`
 	FullchainPath   string          `json:"fullchain_path"`
+	CombinedPath    string          `json:"combined_path"`
 	RestartOverride json.RawMessage `json:"restart_override,omitempty"`
 }
 
@@ -148,7 +150,7 @@ func (s *Services) AgentPoll(ctx context.Context, srv *domain.Server, in AgentPo
 			Fingerprint: m.cert.FingerprintSHA256, NotBefore: m.cert.NotBefore, NotAfter: m.cert.NotAfter,
 			DeployASAP: m.mv.DeployASAP,
 			InstallMode: m.ms.InstallMode, CertPath: m.ms.CertPath, KeyPath: m.ms.KeyPath,
-			ChainPath: m.ms.ChainPath, FullchainPath: m.ms.FullchainPath,
+			ChainPath: m.ms.ChainPath, FullchainPath: m.ms.FullchainPath, CombinedPath: m.ms.CombinedPath,
 		}
 		if len(m.ms.RestartOverride) > 0 {
 			cc.RestartOverride = json.RawMessage(m.ms.RestartOverride)
@@ -161,7 +163,7 @@ func (s *Services) AgentPoll(ctx context.Context, srv *domain.Server, in AgentPo
 			Fingerprint: a.cert.FingerprintSHA256, NotBefore: a.cert.NotBefore, NotAfter: a.cert.NotAfter,
 			DeployASAP: a.dc.DeployASAP,
 			InstallMode: a.ds.InstallMode, CertPath: a.ds.CertPath, KeyPath: a.ds.KeyPath,
-			ChainPath: a.ds.ChainPath, FullchainPath: a.ds.FullchainPath,
+			ChainPath: a.ds.ChainPath, FullchainPath: a.ds.FullchainPath, CombinedPath: a.ds.CombinedPath,
 		}
 		if len(a.ds.RestartOverride) > 0 {
 			pd.RestartOverride = json.RawMessage(a.ds.RestartOverride)

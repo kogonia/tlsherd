@@ -316,6 +316,7 @@ type domainServerRequest struct {
 	KeyPath         string          `json:"key_path"`
 	ChainPath       string          `json:"chain_path"`
 	FullchainPath   string          `json:"fullchain_path"`
+	CombinedPath    string          `json:"combined_path"`
 	RestartOverride json.RawMessage `json:"restart_override"`
 }
 

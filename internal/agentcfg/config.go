@@ -42,6 +42,7 @@ type Install struct {
 	KeyName       string `json:"key_name"`
 	ChainName     string `json:"chain_name"`
 	FullchainName string `json:"fullchain_name"` // leaf+intermediates; for nginx ssl_certificate
+	CombinedName  string `json:"combined_name"`  // leaf+intermediates+key; for HAProxy crt
 	Owner         string `json:"owner"`
 	DirMode       string `json:"dir_mode"`
 	KeyMode       string `json:"key_mode"`
@@ -116,6 +117,7 @@ func Default() Config {
 			KeyName:       "key.pem",
 			ChainName:     "chain.pem",
 			FullchainName: "fullchain.pem",
+			CombinedName:  "combined.pem",
 			DirMode:       "0750",
 			KeyMode:       "0600",
 			CertMode:      "0644",

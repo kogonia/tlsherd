@@ -211,12 +211,13 @@ func (s *Store) CountManagedServersWithSuccessfulApply(ctx context.Context, mana
 // Managed certificate <-> server assignment
 
 const managedServerCols = `managed_cert_id, server_id, install_mode, cert_path, key_path, chain_path,
-	fullchain_path, restart_override, created_at, updated_at`
+	fullchain_path, combined_path, restart_override, created_at, updated_at`
 
 func scanManagedCertServer(r rowScanner) (domain.ManagedCertServer, error) {
 	var ms domain.ManagedCertServer
 	err := r.Scan(&ms.ManagedCertID, &ms.ServerID, &ms.InstallMode, &ms.CertPath, &ms.KeyPath,
-		&ms.ChainPath, &ms.FullchainPath, &ms.RestartOverride, &ms.CreatedAt, &ms.UpdatedAt)
+		&ms.ChainPath, &ms.FullchainPath, &ms.CombinedPath, &ms.RestartOverride,
+		&ms.CreatedAt, &ms.UpdatedAt)
 	return ms, err
 }
 
@@ -228,19 +229,20 @@ func (s *Store) UpsertManagedCertServer(ctx context.Context, ms *domain.ManagedC
 	}
 	err := s.q.QueryRow(ctx, `
 		INSERT INTO managed_cert_servers (managed_cert_id, server_id, install_mode, cert_path,
-			key_path, chain_path, fullchain_path, restart_override)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+			key_path, chain_path, fullchain_path, combined_path, restart_override)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 		ON CONFLICT (managed_cert_id, server_id) DO UPDATE
 		SET install_mode = EXCLUDED.install_mode,
 		    cert_path = EXCLUDED.cert_path,
 		    key_path = EXCLUDED.key_path,
 		    chain_path = EXCLUDED.chain_path,
 		    fullchain_path = EXCLUDED.fullchain_path,
+		    combined_path = EXCLUDED.combined_path,
 		    restart_override = EXCLUDED.restart_override,
 		    updated_at = now()
 		RETURNING created_at, updated_at`,
 		ms.ManagedCertID, ms.ServerID, ms.InstallMode, ms.CertPath, ms.KeyPath, ms.ChainPath,
-		ms.FullchainPath, nullableJSON(ms.RestartOverride),
+		ms.FullchainPath, ms.CombinedPath, nullableJSON(ms.RestartOverride),
 	).Scan(&ms.CreatedAt, &ms.UpdatedAt)
 	return mapErr("upsert managed cert server", err)
 }
