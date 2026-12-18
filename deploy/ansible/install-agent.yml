@@ -1,7 +1,9 @@
 ---
 # Install / upgrade tlsherd-agent on inventory hosts.
 #
-# SSH as a non-root user; escalate with become (sudo).
+# Escalate with become (default: sudo). If the host has no sudo, set
+# ansible_become_method=su in inventory (or ansible_become=false when SSH as root).
+# See README.md "Privilege escalation".
 #
 #   cd deploy/ansible
 #   cp inventory.example.ini inventory.ini   # edit hosts

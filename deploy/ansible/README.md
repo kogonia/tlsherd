@@ -7,19 +7,34 @@ systemd unit) over SSH as a **non-root** user with **`become` (sudo)**.
 
 - Control machine: Ansible 2.14+ (collections not required beyond ansible-core)
 - Targets: Linux systemd hosts with outbound HTTPS to GitHub Releases (or mirror)
-- SSH user with sudo for: `/usr/local/bin`, `/var/lib/tlsherd-agent`, `/etc/tlsherd`,
-  `/etc/systemd/system`, and the cert root (default `/cert`)
+- A way to become root on the host (see below) for: `/usr/local/bin`,
+  `/var/lib/tlsherd-agent`, `/etc/tlsherd`, `/etc/systemd/system`, and the cert
+  root (default `/cert`)
+
+### Privilege escalation
+
+The playbook sets `become: true`. Default method is **sudo**. If the host has no
+`sudo` binary, Ansible fails with `sudo: not found` during fact gathering.
+
+| Situation | Inventory vars | Run |
+| --- | --- | --- |
+| Non-root + sudo installed | (defaults) | `--ask-become-pass` if needed |
+| Non-root, **no sudo** | `ansible_become_method=su` | `--ask-become-pass` (root password) |
+| SSH as root | `ansible_user=root` + `ansible_become=false` | no become |
+
+Prefer installing `sudo` on managed hosts when you can; `su` works but needs the
+root password on every run unless you use other auth.
 
 ## Quick start
 
 ```sh
 cd deploy/ansible
 cp inventory.example.ini inventory.ini
-# edit inventory.ini — list hosts under [tlsherd_agents]
+# edit inventory.ini — list hosts under [tlsherd_agents], set become method
 # edit group_vars/tlsherd_agents.yml — server URL / version / cert root
 
 ansible-playbook -i inventory.ini install-agent.yml
-# if sudo needs a password:
+# if sudo/su needs a password:
 ansible-playbook -i inventory.ini install-agent.yml --ask-become-pass
 ```
 
