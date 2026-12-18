@@ -1,0 +1,114 @@
+---
+# Install / upgrade tlsherd-agent on inventory hosts.
+#
+# SSH as a non-root user; escalate with become (sudo).
+#
+#   cd deploy/ansible
+#   cp inventory.example.ini inventory.ini   # edit hosts
+#   ansible-playbook -i inventory.ini install-agent.yml
+#   ansible-playbook -i inventory.ini install-agent.yml --ask-become-pass
+#   ansible-playbook -i inventory.ini install-agent.yml -e tlsherd_agent_version=v0.1.2
+
+- name: Install tlsherd-agent
+  hosts: tlsherd_agents
+  become: true
+  gather_facts: true
+
+  vars:
+    tlsherd_arch_map:
+      x86_64: amd64
+      aarch64: arm64
+      arm64: arm64
+      amd64: amd64
+
+  pre_tasks:
+    - name: Resolve agent binary architecture
+      ansible.builtin.set_fact:
+        tlsherd_agent_arch: "{{ tlsherd_agent_arch | default(tlsherd_arch_map[ansible_architecture] | default('amd64')) }}"
+
+    - name: Require tlsherd_server_url
+      ansible.builtin.assert:
+        that:
+          - tlsherd_server_url is defined
+          - tlsherd_server_url | length > 0
+        fail_msg: "Set tlsherd_server_url in group_vars, inventory, or -e"
+
+  tasks:
+    - name: Ensure cert root and agent state directories exist
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        mode: "{{ item.mode }}"
+        owner: root
+        group: root
+      loop:
+        - { path: "{{ tlsherd_cert_root }}", mode: "0750" }
+        - { path: "{{ tlsherd_agent_dir }}", mode: "0700" }
+        - { path: "{{ tlsherd_env_dir }}", mode: "0755" }
+        - { path: "{{ tlsherd_bin_dir }}", mode: "0755" }
+
+    - name: Download tlsherd-agent binary
+      ansible.builtin.get_url:
+        url: "{{ tlsherd_download_url }}"
+        dest: "{{ tlsherd_agent_bin }}"
+        mode: "0755"
+        owner: root
+        group: root
+        force: true
+      notify: Restart tlsherd-agent
+
+    - name: Install optional CA bundle
+      ansible.builtin.copy:
+        src: "{{ tlsherd_ca_file_src }}"
+        dest: "{{ tlsherd_ca_file_dest }}"
+        mode: "0644"
+        owner: root
+        group: root
+      when: tlsherd_ca_file_src is defined and tlsherd_ca_file_src | length > 0
+      notify: Restart tlsherd-agent
+
+    - name: Install agent environment file
+      ansible.builtin.template:
+        src: templates/agent.env.j2
+        dest: "{{ tlsherd_env_dir }}/agent.env"
+        mode: "0600"
+        owner: root
+        group: root
+      notify: Restart tlsherd-agent
+
+    - name: Install agent.local.cfg
+      ansible.builtin.template:
+        src: templates/agent.local.cfg.j2
+        dest: "{{ tlsherd_agent_dir }}/agent.local.cfg"
+        mode: "0600"
+        owner: root
+        group: root
+      notify: Restart tlsherd-agent
+
+    - name: Install systemd unit
+      ansible.builtin.template:
+        src: templates/tlsherd-agent.service.j2
+        dest: /etc/systemd/system/tlsherd-agent.service
+        mode: "0644"
+        owner: root
+        group: root
+      notify:
+        - Reload systemd
+        - Restart tlsherd-agent
+
+    - name: Enable and start tlsherd-agent
+      ansible.builtin.systemd:
+        name: tlsherd-agent
+        enabled: true
+        state: started
+        daemon_reload: true
+
+  handlers:
+    - name: Reload systemd
+      ansible.builtin.systemd:
+        daemon_reload: true
+
+    - name: Restart tlsherd-agent
+      ansible.builtin.systemd:
+        name: tlsherd-agent
+        state: restarted

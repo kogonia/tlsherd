@@ -22,6 +22,9 @@ sudo install -m 0644 deploy/tlsherd-agent.service /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl enable --now tlsherd-agent
 ```
 
+For many hosts, use the Ansible playbook under [`deploy/ansible/`](../deploy/ansible/)
+(SSH as a non-root user with `become` / sudo). See that README for inventory and variables.
+
 Typical first-run flow:
 
 1. Agent enrolls → appears under **Enrollments** (pending).

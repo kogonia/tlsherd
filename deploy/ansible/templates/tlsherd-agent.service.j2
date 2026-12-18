@@ -1,0 +1,26 @@
+[Unit]
+Description=TLS Herd agent
+Documentation=https://github.com/kogonia/tlsherd
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile={{ tlsherd_env_dir }}/agent.env
+ExecStart={{ tlsherd_agent_bin }}
+Restart=on-failure
+RestartSec={{ tlsherd_unit_restart_sec }}
+# Verify/restart come from agent.local.cfg (agent-priority; server may push edits).
+# They run as the agent user ({{ tlsherd_unit_user }} in this unit). Keep the network perimeter tight.
+User={{ tlsherd_unit_user }}
+NoNewPrivileges=yes
+ProtectSystem=full
+ProtectHome=yes
+PrivateTmp=yes
+# Adjust to TLSHERD_CERT_ROOT / TLSHERD_AGENT_DIR.
+ReadWritePaths={{ tlsherd_cert_root }} /etc/systemd {{ tlsherd_agent_dir }}
+StateDirectory=tlsherd-agent
+StateDirectoryMode=0700
+
+[Install]
+WantedBy=multi-user.target

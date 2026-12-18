@@ -1,0 +1,29 @@
+{
+  "cert_root": {{ tlsherd_cert_root | to_json }},
+  "fullchain_path": {{ tlsherd_fullchain_path | to_json }},
+  "key_path": {{ tlsherd_key_path | to_json }},
+  "service": {{ tlsherd_service | to_json }},
+  "strict_cert_check": {{ tlsherd_strict_cert_check | bool | to_json }},
+  "install": {
+    "cert_mode": {{ tlsherd_install_cert_mode | to_json }},
+    "cert_name": {{ tlsherd_install_cert_name | to_json }},
+    "chain_name": {{ tlsherd_install_chain_name | to_json }},
+    "dir_mode": {{ tlsherd_install_dir_mode | to_json }},
+    "fullchain_name": {{ tlsherd_install_fullchain_name | to_json }},
+    "key_mode": {{ tlsherd_install_key_mode | to_json }},
+    "key_name": {{ tlsherd_install_key_name | to_json }},
+    "mode": {{ tlsherd_install_mode | to_json }},
+    "owner": {{ tlsherd_install_owner | to_json }},
+    "subdir": {{ tlsherd_install_subdir | to_json }}
+  },
+  "restart": {
+    "command": {{ tlsherd_restart_command | to_json }},
+    "name": {{ tlsherd_restart_name | to_json }},
+    "reload_only": {{ tlsherd_restart_reload_only | bool | to_json }},
+    "type": {{ tlsherd_restart_type | to_json }}
+  },
+  "verify": {
+    "command": {{ tlsherd_verify_command | to_json }},
+    "timeout": {{ tlsherd_verify_timeout | to_json }}
+  }
+}

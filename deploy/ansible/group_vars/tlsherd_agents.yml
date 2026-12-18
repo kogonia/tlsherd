@@ -1,0 +1,53 @@
+---
+# Defaults for [tlsherd_agents]. Override per host or with -e.
+
+tlsherd_agent_version: "v0.1.2"
+tlsherd_server_url: "https://tlsherd.domain.com:8444"
+
+tlsherd_bin_dir: /usr/local/bin
+tlsherd_agent_bin: "{{ tlsherd_bin_dir }}/tlsherd-agent"
+tlsherd_agent_dir: /var/lib/tlsherd-agent
+tlsherd_cert_root: /cert
+tlsherd_env_dir: /etc/tlsherd
+
+# Release asset arch: amd64 | arm64 (auto from ansible_architecture when unset).
+# tlsherd_agent_arch: amd64
+
+tlsherd_download_url: >-
+  https://github.com/kogonia/tlsherd/releases/download/{{ tlsherd_agent_version }}/tlsherd-agent-linux-{{ tlsherd_agent_arch }}
+
+# Optional CA PEM on the control machine; copied to hosts when set.
+# tlsherd_ca_file_src: files/ca.pem
+tlsherd_ca_file_dest: "{{ tlsherd_env_dir }}/ca.pem"
+
+tlsherd_log_level: info
+
+# agent.local.cfg (nginx + systemd sample matching deploy/agent.local.cfg layout)
+tlsherd_service: nginx
+tlsherd_fullchain_path: "{domain}.crt"
+tlsherd_key_path: "{domain}.key"
+tlsherd_strict_cert_check: true
+
+tlsherd_verify_command:
+  - nginx
+  - "-t"
+tlsherd_verify_timeout: "30s"
+
+tlsherd_restart_type: systemd
+tlsherd_restart_name: nginx
+tlsherd_restart_reload_only: true
+tlsherd_restart_command: []
+
+tlsherd_install_mode: symlink
+tlsherd_install_subdir: ""
+tlsherd_install_owner: ""
+tlsherd_install_cert_name: cert.pem
+tlsherd_install_key_name: key.pem
+tlsherd_install_chain_name: chain.pem
+tlsherd_install_fullchain_name: fullchain.pem
+tlsherd_install_dir_mode: "0750"
+tlsherd_install_key_mode: "0600"
+tlsherd_install_cert_mode: "0644"
+
+tlsherd_unit_restart_sec: "30s"
+tlsherd_unit_user: root

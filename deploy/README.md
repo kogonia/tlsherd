@@ -10,6 +10,7 @@
 | `tlsherd-agent-docker.service` | systemd unit | agent with `docker.sock` for `restart.type=docker` |
 | `docker-compose.yml` | — | server + PostgreSQL |
 | `docker-compose-override.yml` | — | local/dev overrides |
+| [`ansible/`](ansible/) | multi-host | install agent via Ansible + sudo (`become`) |
 
 Documentation:
 
