@@ -698,13 +698,17 @@ func (s *Services) CheckEndpoint(ctx context.Context, ep *domain.ServerEndpoint)
 	if err != nil {
 		return nil, fmt.Errorf("check endpoint: %w", err)
 	}
-	if cert.FingerprintSHA256 != *res.PeerFingerprint {
+	wantLeaf := cert.LeafSHA256
+	if wantLeaf == "" {
+		wantLeaf = cert.FingerprintSHA256
+	}
+	if wantLeaf != *res.PeerFingerprint {
 		if err := s.emit(ctx, s.Store, &domain.Event{
 			Type: EvEndpointCertMismatch, Severity: SeverityWarning, DomainID: &dom.ID, ServerID: &ep.ServerID,
 			CertificateID: &cert.ID, DedupKey: &mismatchKey,
 			Message: fmt.Sprintf("endpoint %s:%d serves a different certificate than the current one for %s", ep.Host, ep.Port, dom.FQDN),
 			Details: jsonDetails(map[string]any{
-				"endpoint_id": ep.ID, "expected": cert.FingerprintSHA256, "served": *res.PeerFingerprint,
+				"endpoint_id": ep.ID, "expected": wantLeaf, "served": *res.PeerFingerprint,
 			}),
 		}); err != nil {
 			return nil, err
@@ -972,7 +976,7 @@ func (s *Services) ScanAgents(ctx context.Context) error {
 			continue
 		}
 		srv.AgentStatus = domain.ServerOffline
-		if err := s.Store.UpdateServer(ctx, &srv); err != nil {
+		if err := s.Store.UpdateServerStatus(ctx, srv.ID, domain.ServerOffline); err != nil {
 			return fmt.Errorf("scan agents: %w", err)
 		}
 		key := DedupKey(EvAgentOffline, srv.ID.String())

@@ -256,6 +256,10 @@ func (a *Agent) dropKey(reason string) time.Duration {
 }
 
 func (a *Agent) poll(ctx context.Context) (time.Duration, error) {
+	return a.pollOnce(ctx, true)
+}
+
+func (a *Agent) pollOnce(ctx context.Context, allowRepoll bool) (time.Duration, error) {
 	req := PollRequest{
 		AgentVersion: Version, ConfigVersion: a.state.ConfigVersion,
 		LocalConfig: a.local, LocalConfigHash: a.localHash,
@@ -287,26 +291,30 @@ func (a *Agent) poll(ctx context.Context) (time.Duration, error) {
 			a.state.LastError = "config: " + err.Error()
 		}
 	}
-	if _, err := a.acceptLocalConfigUpdate(resp.LocalConfigUpdate); err != nil {
+	applied, err := a.acceptLocalConfigUpdate(resp.LocalConfigUpdate)
+	if err != nil {
 		a.log.Error("apply local config update", "operation", "poll", "error", err)
 		a.state.LastError = "local_config: " + err.Error()
 	}
 
-	err = a.syncDomains(ctx, resp.Domains)
-	if !errors.Is(err, ErrUnauthorized) {
-		err = errors.Join(err, a.syncClientCerts(ctx, resp.ClientCerts))
+	syncErr := a.syncDomains(ctx, resp.Domains)
+	if !errors.Is(syncErr, ErrUnauthorized) {
+		syncErr = errors.Join(syncErr, a.syncClientCerts(ctx, resp.ClientCerts))
 	}
-	if errors.Is(err, ErrUnauthorized) {
-		return a.dropKey("server returned unauthorized"), err
+	if errors.Is(syncErr, ErrUnauthorized) {
+		return a.dropKey("server returned unauthorized"), syncErr
 	}
-	if err != nil {
-		a.state.LastError = err.Error()
-	} else {
+	if syncErr != nil {
+		a.state.LastError = syncErr.Error()
+	} else if err == nil {
 		a.state.LastError = ""
 		a.state.LastSuccess = a.clock.Now().UTC()
 	}
 	a.saveState()
-	return jitter(a.cfg.PollInterval.Std(), a.cfg.Jitter), err
+	if applied && allowRepoll && !a.dryRun() {
+		return a.pollOnce(ctx, false)
+	}
+	return jitter(a.cfg.PollInterval.Std(), a.cfg.Jitter), errors.Join(err, syncErr)
 }
 
 // adoptConfig validates cfg, rotates config.cfg to config.cfg.prev and writes

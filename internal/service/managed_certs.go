@@ -721,7 +721,11 @@ func (s *Services) UploadManagedCertificate(ctx context.Context, actor *domain.U
 	default:
 		return nil, fmt.Errorf("upload managed certificate: %w", err)
 	}
-	if current != nil && current.FingerprintSHA256 == parsed.Fingerprint {
+	unchanged, err := s.currentBundleUnchanged(current, parsed)
+	if err != nil {
+		return nil, fmt.Errorf("upload managed certificate: %w", err)
+	}
+	if unchanged {
 		return &ManagedUploadResult{Certificate: current, Version: curMV, Unchanged: true}, nil
 	}
 	if current != nil {
@@ -769,7 +773,8 @@ func (s *Services) UploadManagedCertificate(ctx context.Context, actor *domain.U
 		return nil, fmt.Errorf("upload managed certificate: %w", err)
 	}
 	cert := &domain.Certificate{
-		FingerprintSHA256: parsed.Fingerprint, SubjectCN: parsed.SubjectCN, SANs: parsed.SANs,
+		FingerprintSHA256: parsed.Fingerprint, LeafSHA256: parsed.LeafSHA256,
+		SubjectCN: parsed.SubjectCN, SANs: parsed.SANs,
 		IssuerCN: parsed.IssuerCN, Serial: parsed.Serial, NotBefore: parsed.NotBefore,
 		NotAfter: parsed.NotAfter, KeyAlgo: parsed.KeyAlgo, KeyBits: parsed.KeyBits,
 		CertPath: paths.Cert, KeyPath: paths.Key, ChainPath: paths.Chain,
@@ -778,6 +783,13 @@ func (s *Services) UploadManagedCertificate(ctx context.Context, actor *domain.U
 	reason := normalizeText(in.Reason)
 	if reason == "" {
 		reason = "upload"
+		if current != nil {
+			sameLeaf := current.FingerprintSHA256 == parsed.LeafSHA256 ||
+				(current.LeafSHA256 != "" && current.LeafSHA256 == parsed.LeafSHA256)
+			if sameLeaf {
+				reason = "chain_update"
+			}
+		}
 	}
 	mv := &domain.ManagedCertificateVersion{
 		ManagedCertID: mc.ID, DeployASAP: in.DeployASAP,
@@ -867,6 +879,31 @@ func (s *Services) UploadManagedCertificate(ctx context.Context, actor *domain.U
 		res.ChainWarning = parsed.ChainWarning
 	}
 	return res, nil
+}
+
+// ResubmitManagedCertificate bumps resubmit_generation on the current version so
+// assigned agents re-fetch and re-apply the same bytes.
+func (s *Services) ResubmitManagedCertificate(ctx context.Context, actor *domain.User, id uuid.UUID) (*domain.ManagedCertificateVersion, error) {
+	mc, err := s.Store.GetManagedCertificate(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.requireManagedWrite(ctx, s.Store, actor, mc); err != nil {
+		return nil, err
+	}
+	if err := s.Store.BumpManagedCertificateResubmit(ctx, id); err != nil {
+		if errors.Is(err, domain.ErrNotFound) {
+			return nil, notFoundf("managed certificate has no current version")
+		}
+		return nil, fmt.Errorf("resubmit managed certificate: %w", err)
+	}
+	mv, err := s.Store.GetCurrentManagedCertificateVersion(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	_ = s.audit(ctx, s.Store, actor, "managed_certificate.resubmit", "managed_certificate", mc.ID.String(),
+		map[string]any{"version": mv.Version, "resubmit_generation": mv.ResubmitGeneration})
+	return mv, nil
 }
 
 // SetManagedDeployASAP sets or clears deploy_asap on the managed certificate's current version.

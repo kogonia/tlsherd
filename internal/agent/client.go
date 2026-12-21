@@ -82,41 +82,48 @@ type PollResponse struct {
 // ClientCertAssignment.assignment): FQDN then carries the managed
 // certificate name and clientCert is set.
 type Assignment struct {
-	FQDN          string            `json:"fqdn"`
-	Fingerprint   string            `json:"fingerprint_sha256"`
-	NotAfter      time.Time         `json:"not_after"`
-	DeployASAP    bool              `json:"deploy_asap,omitempty"`
-	InstallMode   string            `json:"install_mode,omitempty"`
-	CertPath      string            `json:"cert_path,omitempty"`
-	KeyPath       string            `json:"key_path,omitempty"`
-	ChainPath     string            `json:"chain_path,omitempty"`
-	FullchainPath string            `json:"fullchain_path,omitempty"`
-	CombinedPath  string            `json:"combined_path,omitempty"`
-	Restart       *agentcfg.Restart `json:"restart_override,omitempty"`
+	FQDN               string            `json:"fqdn"`
+	Fingerprint        string            `json:"fingerprint_sha256"`
+	LeafSHA256         string            `json:"leaf_sha256,omitempty"`
+	NotAfter           time.Time         `json:"not_after"`
+	DeployASAP         bool              `json:"deploy_asap,omitempty"`
+	ResubmitGeneration int               `json:"resubmit_generation"`
+	InstallMode        string            `json:"install_mode,omitempty"`
+	CertPath           string            `json:"cert_path,omitempty"`
+	KeyPath            string            `json:"key_path,omitempty"`
+	ChainPath          string            `json:"chain_path,omitempty"`
+	FullchainPath      string            `json:"fullchain_path,omitempty"`
+	CombinedPath       string            `json:"combined_path,omitempty"`
+	Restart            *agentcfg.Restart `json:"restart_override,omitempty"`
 
 	// clientCert marks an mtls_client managed certificate (never decoded from JSON).
 	clientCert bool
+	// forceFetch skips If-None-Match so a resubmit generation bump re-downloads.
+	forceFetch bool
 }
 
 // ClientCertAssignment is an mtls_client managed certificate (cert + key)
 // assigned to this server. Name is the install directory under cert_root.
 type ClientCertAssignment struct {
-	Name          string            `json:"name"`
-	Fingerprint   string            `json:"fingerprint_sha256"`
-	NotAfter      time.Time         `json:"not_after"`
-	DeployASAP    bool              `json:"deploy_asap,omitempty"`
-	InstallMode   string            `json:"install_mode,omitempty"`
-	CertPath      string            `json:"cert_path,omitempty"`
-	KeyPath       string            `json:"key_path,omitempty"`
-	ChainPath     string            `json:"chain_path,omitempty"`
-	FullchainPath string            `json:"fullchain_path,omitempty"`
-	CombinedPath  string            `json:"combined_path,omitempty"`
-	Restart       *agentcfg.Restart `json:"restart_override,omitempty"`
+	Name               string            `json:"name"`
+	Fingerprint        string            `json:"fingerprint_sha256"`
+	LeafSHA256         string            `json:"leaf_sha256,omitempty"`
+	NotAfter           time.Time         `json:"not_after"`
+	DeployASAP         bool              `json:"deploy_asap,omitempty"`
+	ResubmitGeneration int               `json:"resubmit_generation"`
+	InstallMode        string            `json:"install_mode,omitempty"`
+	CertPath           string            `json:"cert_path,omitempty"`
+	KeyPath            string            `json:"key_path,omitempty"`
+	ChainPath          string            `json:"chain_path,omitempty"`
+	FullchainPath      string            `json:"fullchain_path,omitempty"`
+	CombinedPath       string            `json:"combined_path,omitempty"`
+	Restart            *agentcfg.Restart `json:"restart_override,omitempty"`
 }
 
 func (c ClientCertAssignment) assignment() Assignment {
 	return Assignment{
-		FQDN: c.Name, Fingerprint: c.Fingerprint, NotAfter: c.NotAfter, DeployASAP: c.DeployASAP,
+		FQDN: c.Name, Fingerprint: c.Fingerprint, LeafSHA256: c.LeafSHA256,
+		NotAfter: c.NotAfter, DeployASAP: c.DeployASAP, ResubmitGeneration: c.ResubmitGeneration,
 		InstallMode: c.InstallMode, CertPath: c.CertPath, KeyPath: c.KeyPath,
 		ChainPath: c.ChainPath, FullchainPath: c.FullchainPath, CombinedPath: c.CombinedPath,
 		Restart: c.Restart, clientCert: true,

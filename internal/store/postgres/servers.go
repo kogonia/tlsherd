@@ -75,6 +75,65 @@ func (s *Store) UpdateServer(ctx context.Context, sv *domain.Server) error {
 		sv.LocalConfigConflict)
 }
 
+func (s *Store) TouchServerLiveness(ctx context.Context, id uuid.UUID, lastSeenAt time.Time, status string) error {
+	if status == "" {
+		return execOne(ctx, s.q, "touch server liveness",
+			`UPDATE servers SET last_seen_at = $2 WHERE id = $1`, id, lastSeenAt)
+	}
+	return execOne(ctx, s.q, "touch server liveness",
+		`UPDATE servers SET last_seen_at = $2, agent_status = $3 WHERE id = $1`, id, lastSeenAt, status)
+}
+
+func (s *Store) UpdateServerAgentVersion(ctx context.Context, id uuid.UUID, version string) error {
+	return execOne(ctx, s.q, "update server agent version",
+		`UPDATE servers SET agent_version = $2 WHERE id = $1`, id, version)
+}
+
+func (s *Store) UpdateServerStatus(ctx context.Context, id uuid.UUID, status string) error {
+	return execOne(ctx, s.q, "update server status",
+		`UPDATE servers SET agent_status = $2 WHERE id = $1`, id, status)
+}
+
+func (s *Store) UpdateServerConfigVersion(ctx context.Context, id uuid.UUID, version int64, usesCustom bool) error {
+	return execOne(ctx, s.q, "update server config version",
+		`UPDATE servers SET config_version = $2, uses_custom_config = $3 WHERE id = $1`, id, version, usesCustom)
+}
+
+func (s *Store) UpdateServerLocalConfigReport(ctx context.Context, id uuid.UUID, raw []byte, hash string, updatedAt time.Time, conflict bool) error {
+	return execOne(ctx, s.q, "update server local config report", `
+		UPDATE servers
+		SET agent_local_config = $2, agent_local_config_hash = $3,
+		    agent_local_config_updated_at = $4, local_config_conflict = $5
+		WHERE id = $1`,
+		id, nullableJSON(raw), hash, updatedAt, conflict)
+}
+
+func (s *Store) UpdateServerPendingLocalConfig(ctx context.Context, id uuid.UUID, raw []byte, baseHash string) (int64, error) {
+	var revision int64
+	err := s.q.QueryRow(ctx, `
+		UPDATE servers
+		SET pending_local_config = $2,
+		    pending_local_config_base_hash = $3,
+		    pending_local_config_revision = pending_local_config_revision + 1,
+		    local_config_conflict = false
+		WHERE id = $1
+		RETURNING pending_local_config_revision`,
+		id, nullableJSON(raw), baseHash,
+	).Scan(&revision)
+	if err != nil {
+		return 0, mapErr("update server pending local config", err)
+	}
+	return revision, nil
+}
+
+func (s *Store) ClearPendingLocalConfig(ctx context.Context, id uuid.UUID, revision int64) error {
+	_, err := s.q.Exec(ctx, `
+		UPDATE servers
+		SET pending_local_config = NULL, pending_local_config_base_hash = '', local_config_conflict = false
+		WHERE id = $1 AND pending_local_config_revision = $2`, id, revision)
+	return mapErr("clear pending local config", err)
+}
+
 func (s *Store) DeleteServer(ctx context.Context, id uuid.UUID) error {
 	return execOne(ctx, s.q, "delete server", `DELETE FROM servers WHERE id = $1`, id)
 }

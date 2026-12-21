@@ -95,13 +95,13 @@ func (s *Store) SetManagedCertDomains(ctx context.Context, managedCertID uuid.UU
 
 // Managed certificate versions
 
-const managedVersionCols = `id, managed_cert_id, certificate_id, version, is_current, deploy_asap, activated_at,
+const managedVersionCols = `id, managed_cert_id, certificate_id, version, is_current, deploy_asap, resubmit_generation, activated_at,
 	deactivated_at, activated_by, reason`
 
 func scanManagedVersion(r rowScanner) (domain.ManagedCertificateVersion, error) {
 	var mv domain.ManagedCertificateVersion
 	err := r.Scan(&mv.ID, &mv.ManagedCertID, &mv.CertificateID, &mv.Version, &mv.IsCurrent, &mv.DeployASAP,
-		&mv.ActivatedAt, &mv.DeactivatedAt, &mv.ActivatedBy, &mv.Reason)
+		&mv.ResubmitGeneration, &mv.ActivatedAt, &mv.DeactivatedAt, &mv.ActivatedBy, &mv.Reason)
 	return mv, err
 }
 
@@ -143,8 +143,8 @@ func (s *Store) ActivateManagedCertificateVersion(ctx context.Context, mv *domai
 
 		row := q.QueryRow(ctx, `
 			INSERT INTO managed_certificate_versions
-				(id, managed_cert_id, certificate_id, version, is_current, deploy_asap, activated_at, activated_by, reason)
-			VALUES ($1, $2, $3, $4, true, $5, $6, $7, $8)
+				(id, managed_cert_id, certificate_id, version, is_current, deploy_asap, resubmit_generation, activated_at, activated_by, reason)
+			VALUES ($1, $2, $3, $4, true, $5, 0, $6, $7, $8)
 			ON CONFLICT (managed_cert_id, version) DO UPDATE
 			SET is_current = true,
 			    deploy_asap = EXCLUDED.deploy_asap,
@@ -189,6 +189,13 @@ func (s *Store) SetManagedCertificateDeployASAP(ctx context.Context, managedCert
 	return execOne(ctx, s.q, "set managed certificate deploy_asap", `
 		UPDATE managed_certificate_versions SET deploy_asap = $2
 		WHERE managed_cert_id = $1 AND is_current`, managedCertID, deployASAP)
+}
+
+// BumpManagedCertificateResubmit increments resubmit_generation on the current managed certificate version.
+func (s *Store) BumpManagedCertificateResubmit(ctx context.Context, managedCertID uuid.UUID) error {
+	return execOne(ctx, s.q, "bump managed certificate resubmit", `
+		UPDATE managed_certificate_versions SET resubmit_generation = resubmit_generation + 1
+		WHERE managed_cert_id = $1 AND is_current`, managedCertID)
 }
 
 // CountManagedServersWithSuccessfulApply counts distinct assigned servers that

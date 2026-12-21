@@ -85,6 +85,7 @@
         mode: "0600"
         owner: root
         group: root
+        force: false
       notify: Restart tlsherd-agent
 
     - name: Install systemd unit

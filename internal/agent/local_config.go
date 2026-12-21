@@ -111,22 +111,23 @@ func (a *Agent) writeLocalConfig(lc agentcfg.LocalConfig) error {
 	return nil
 }
 
-// acceptLocalConfigUpdate applies a server push when base_hash matches.
-// Returns applied=false without error on hash conflict.
+// acceptLocalConfigUpdate applies a server push. A base_hash mismatch is logged
+// and recorded as a conflict, but the server document is still written
+// (server-wins) so a restart cannot leave the host on a stale file.
 func (a *Agent) acceptLocalConfigUpdate(upd *LocalConfigUpdate) (applied bool, err error) {
 	if upd == nil {
 		return false, nil
 	}
 	if upd.BaseHash != "" && upd.BaseHash != a.localHash {
-		a.log.Warn("local config update conflict", "operation", "local_config_update",
+		a.log.Warn("local config update conflict; applying server document", "operation", "local_config_update",
 			"base_hash", upd.BaseHash, "current_hash", a.localHash, "revision", upd.Revision)
 		a.localConfigConflict = true
-		return false, nil
+	} else {
+		a.localConfigConflict = false
 	}
 	if err := a.writeLocalConfig(upd.Config); err != nil {
 		return false, err
 	}
-	a.localConfigConflict = false
 	return true, nil
 }
 

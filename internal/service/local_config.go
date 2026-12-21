@@ -91,35 +91,39 @@ func (s *Services) ReportAgentLocalConfig(ctx context.Context, srv *domain.Serve
 		return err
 	}
 	now := s.now()
-	cur.AgentLocalConfig = raw
-	cur.AgentLocalConfigHash = hash
-	cur.AgentLocalConfigUpdatedAt = &now
-	cur.LocalConfigConflict = conflict
-
+	ack := false
 	if len(cur.PendingLocalConfig) > 0 {
 		pendingHash, err := hashPending(cur.PendingLocalConfig)
 		if err == nil && pendingHash == hash {
-			cur.PendingLocalConfig = nil
-			cur.PendingLocalConfigBaseHash = ""
-			cur.LocalConfigConflict = false
-			s.log().Info("pending local config applied by agent",
-				"component", "service", "operation", "local_config_ack",
-				"server_id", cur.ID, "revision", cur.PendingLocalConfigRevision, "hash", hash)
+			ack = true
+			conflict = false
 		} else if cur.PendingLocalConfigBaseHash != "" && cur.PendingLocalConfigBaseHash != hash {
 			// Agent disk drifted from the base used when the admin queued the
-			// edit. Mark conflict as soon as we see the new hash (do not wait
-			// for the agent's next-cycle conflict flag) so the UI asks for a re-save.
-			cur.LocalConfigConflict = true
+			// edit. Mark conflict so the UI can show it; the agent still applies
+			// the pending document (server wins) on this cycle.
+			conflict = true
 			s.log().Warn("pending local config base mismatch",
 				"component", "service", "operation", "local_config_conflict",
 				"server_id", cur.ID, "revision", cur.PendingLocalConfigRevision,
 				"base_hash", cur.PendingLocalConfigBaseHash, "reported_hash", hash)
 		}
 	}
-	if err := s.Store.UpdateServer(ctx, cur); err != nil {
+	if err := s.Store.UpdateServerLocalConfigReport(ctx, cur.ID, raw, hash, now, conflict); err != nil {
 		return fmt.Errorf("store agent local config: %w", err)
 	}
-	*srv = *cur
+	if ack {
+		if err := s.Store.ClearPendingLocalConfig(ctx, cur.ID, cur.PendingLocalConfigRevision); err != nil {
+			return fmt.Errorf("clear pending local config: %w", err)
+		}
+		s.log().Info("pending local config applied by agent",
+			"component", "service", "operation", "local_config_ack",
+			"server_id", cur.ID, "revision", cur.PendingLocalConfigRevision, "hash", hash)
+	}
+	fresh, err := s.Store.GetServer(ctx, srv.ID)
+	if err != nil {
+		return err
+	}
+	*srv = *fresh
 	return nil
 }
 
@@ -239,18 +243,16 @@ func (s *Services) SetServerLocalConfig(ctx context.Context, actor *domain.User,
 	if err != nil {
 		return nil, err
 	}
-	srv.PendingLocalConfig = raw
-	srv.PendingLocalConfigBaseHash = srv.AgentLocalConfigHash
-	srv.PendingLocalConfigRevision++
-	srv.LocalConfigConflict = false
-	if err := s.Store.UpdateServer(ctx, srv); err != nil {
+	baseHash := srv.AgentLocalConfigHash
+	revision, err := s.Store.UpdateServerPendingLocalConfig(ctx, srv.ID, raw, baseHash)
+	if err != nil {
 		return nil, err
 	}
 	_ = s.audit(ctx, s.Store, actor, "server.local_config_update", "server", serverID.String(),
-		map[string]any{"revision": srv.PendingLocalConfigRevision, "base_hash": srv.PendingLocalConfigBaseHash, "service": out.Service})
+		map[string]any{"revision": revision, "base_hash": baseHash, "service": out.Service})
 	s.log().Info("queued agent local config update",
 		"component", "service", "operation", "set_local_config",
-		"server_id", serverID, "revision", srv.PendingLocalConfigRevision, "actor", actor.Login)
+		"server_id", serverID, "revision", revision, "actor", actor.Login)
 
 	return s.GetServerLocalConfig(ctx, actor, serverID)
 }
@@ -268,8 +270,10 @@ func resetLocalField(lc agentcfg.LocalConfig, field string) (agentcfg.LocalConfi
 	switch field {
 	case "verify", "verify.command", "verify.timeout":
 		lc.Verify = v
-	case "restart", "restart.type", "restart.name", "restart.reload_only", "restart.command":
+	case "restart", "restart.type", "restart.name", "restart.reload_only", "restart.command", "restart.timeout":
 		lc.Restart = r
+	case "apply_timeout_offset":
+		lc.ApplyTimeoutOffset = agentcfg.Duration(agentcfg.DefaultApplyTimeoutOffset)
 	case "install":
 		lc.Install = agentcfg.Default().Install
 	case "cert_path":

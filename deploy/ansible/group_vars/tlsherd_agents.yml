@@ -33,6 +33,9 @@ tlsherd_verify_command:
   - "-t"
 tlsherd_verify_timeout: "30s"
 
+tlsherd_restart_timeout: "60s"
+tlsherd_apply_timeout_offset: "2m"
+
 tlsherd_restart_type: systemd
 tlsherd_restart_name: nginx
 tlsherd_restart_reload_only: true

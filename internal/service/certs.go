@@ -197,7 +197,11 @@ func (s *Services) UploadCertificate(ctx context.Context, actor *domain.User, do
 		}
 	}
 
-	if current != nil && current.FingerprintSHA256 == parsed.Fingerprint {
+	unchanged, err := s.currentBundleUnchanged(current, parsed)
+	if err != nil {
+		return nil, fmt.Errorf("upload certificate: %w", err)
+	}
+	if unchanged {
 		return &UploadResult{Certificate: current, DomainCertificate: curDC, Unchanged: true}, nil
 	}
 
@@ -206,8 +210,18 @@ func (s *Services) UploadCertificate(ctx context.Context, actor *domain.User, do
 		return nil, fmt.Errorf("upload certificate: %w", err)
 	}
 
+	reason := "upload"
+	if current != nil {
+		sameLeaf := current.FingerprintSHA256 == parsed.LeafSHA256 ||
+			(current.LeafSHA256 != "" && current.LeafSHA256 == parsed.LeafSHA256)
+		if sameLeaf {
+			reason = "chain_update"
+		}
+	}
+
 	cert := &domain.Certificate{
 		FingerprintSHA256: parsed.Fingerprint,
+		LeafSHA256:        parsed.LeafSHA256,
 		SubjectCN:         parsed.SubjectCN,
 		SANs:              parsed.SANs,
 		IssuerCN:          parsed.IssuerCN,
@@ -227,7 +241,7 @@ func (s *Services) UploadCertificate(ctx context.Context, actor *domain.User, do
 		DeployASAP:  in.DeployASAP,
 		ActivatedAt: s.now(),
 		ActivatedBy: actorID(actor),
-		Reason:      "upload",
+		Reason:      reason,
 	}
 	now := s.now()
 	err = s.Store.Tx(ctx, func(tx store.Store) error {
@@ -404,6 +418,55 @@ func (s *Services) GetCurrentCertificate(ctx context.Context, actor *domain.User
 		return nil, fmt.Errorf("get current certificate: %w", err)
 	}
 	return &CertVersion{DomainCertificate: *dc, Certificate: c}, nil
+}
+
+// currentBundleUnchanged reports whether parsed is the same deployable bundle
+// as current. New rows match on the bundle fingerprint. Legacy rows keyed by
+// the leaf hash are unchanged only when the stored PEM bundle hashes equal.
+func (s *Services) currentBundleUnchanged(current *domain.Certificate, parsed *certutil.Parsed) (bool, error) {
+	if current == nil || parsed == nil {
+		return false, nil
+	}
+	if current.FingerprintSHA256 == parsed.Fingerprint {
+		return true, nil
+	}
+	if current.FingerprintSHA256 != parsed.LeafSHA256 {
+		return false, nil
+	}
+	certPEM, err := s.readCertFile(current.FingerprintSHA256, certFileName)
+	if err != nil {
+		return false, err
+	}
+	chainPEM, err := s.readCertFile(current.FingerprintSHA256, chainFileName)
+	if err != nil && !errors.Is(err, domain.ErrNotFound) {
+		return false, err
+	}
+	return certutil.BundleFingerprint(certPEM, chainPEM) == parsed.Fingerprint, nil
+}
+
+// ResubmitDomainCertificate bumps resubmit_generation on the current version so
+// assigned agents re-fetch and re-apply the same bytes.
+func (s *Services) ResubmitDomainCertificate(ctx context.Context, actor *domain.User, domainID uuid.UUID) (*domain.DomainCertificate, error) {
+	if err := s.requireDomainPerm(ctx, actor, domainID, permWriteCerts); err != nil {
+		return nil, err
+	}
+	d, err := s.Store.GetDomain(ctx, domainID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.Store.BumpDomainCertificateResubmit(ctx, domainID); err != nil {
+		if errors.Is(err, domain.ErrNotFound) {
+			return nil, notFoundf("domain has no current certificate")
+		}
+		return nil, fmt.Errorf("resubmit certificate: %w", err)
+	}
+	dc, err := s.Store.GetCurrentDomainCertificate(ctx, domainID)
+	if err != nil {
+		return nil, err
+	}
+	_ = s.audit(ctx, s.Store, actor, "certificate.resubmit", "domain", d.ID.String(),
+		map[string]any{"version": dc.Version, "resubmit_generation": dc.ResubmitGeneration})
+	return dc, nil
 }
 
 // SetDomainDeployASAP sets or clears deploy_asap on the domain's current certificate version.

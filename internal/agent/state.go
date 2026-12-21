@@ -31,8 +31,10 @@ type State struct {
 
 // DomainState tracks what is applied and what is staged for one domain.
 type DomainState struct {
-	Fingerprint       string `json:"fingerprint,omitempty"`
-	StagedFingerprint string `json:"staged_fingerprint,omitempty"`
+	Fingerprint              string `json:"fingerprint,omitempty"`
+	StagedFingerprint        string `json:"staged_fingerprint,omitempty"`
+	ResubmitGeneration       int    `json:"resubmit_generation,omitempty"`
+	StagedResubmitGeneration int    `json:"staged_resubmit_generation,omitempty"`
 }
 
 // certState returns the tracked state of an assignment (domain or client certificate).

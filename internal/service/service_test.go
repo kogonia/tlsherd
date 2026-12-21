@@ -11,6 +11,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -124,5 +125,26 @@ func TestCertFilesAreContentAddressedAndLinked(t *testing.T) {
 	}
 	if _, err := s.readCertFile("../../etc/passwd", "x"); !errors.Is(err, domain.ErrInvalid) {
 		t.Fatalf("path traversal must be rejected, got %v", err)
+	}
+}
+
+func TestCurrentBundleUnchangedLegacyLeaf(t *testing.T) {
+	s := &Services{DataDir: t.TempDir()}
+	p := testBundle(t)
+	legacyParsed := *p
+	legacyParsed.Fingerprint = p.LeafSHA256
+	if _, err := s.writeCertFiles(&legacyParsed); err != nil {
+		t.Fatal(err)
+	}
+	legacy := &domain.Certificate{FingerprintSHA256: p.LeafSHA256}
+	ok, err := s.currentBundleUnchanged(legacy, p)
+	if err != nil || !ok {
+		t.Fatalf("legacy identical bundle: ok=%v err=%v", ok, err)
+	}
+	other := *p
+	other.Fingerprint = strings.Repeat("ab", 32) // different bundle id, same leaf
+	ok, err = s.currentBundleUnchanged(legacy, &other)
+	if err != nil || ok {
+		t.Fatalf("legacy chain change: ok=%v err=%v", ok, err)
 	}
 }

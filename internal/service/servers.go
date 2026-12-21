@@ -432,7 +432,7 @@ func (s *Services) UpdateAgentDefaults(ctx context.Context, actor *domain.User, 
 				continue
 			}
 			servers[i].ConfigVersion = version
-			if err := tx.UpdateServer(ctx, &servers[i]); err != nil {
+			if err := tx.UpdateServerConfigVersion(ctx, servers[i].ID, version, servers[i].UsesCustomConfig); err != nil {
 				return err
 			}
 		}
@@ -504,7 +504,7 @@ func (s *Services) UpdateServerConfig(ctx context.Context, actor *domain.User, s
 			return err
 		}
 		srv.UsesCustomConfig, srv.ConfigVersion = true, sc.ConfigVersion
-		if err := tx.UpdateServer(ctx, srv); err != nil {
+		if err := tx.UpdateServerConfigVersion(ctx, srv.ID, srv.ConfigVersion, true); err != nil {
 			return err
 		}
 		if err := s.emit(ctx, tx, &domain.Event{

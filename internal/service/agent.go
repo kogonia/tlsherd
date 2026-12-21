@@ -25,39 +25,43 @@ const (
 // PollDomain is one domain assigned to the polling server, with the
 // certificate the agent should converge to.
 type PollDomain struct {
-	DomainID        uuid.UUID       `json:"domain_id"`
-	FQDN            string          `json:"fqdn"`
-	Version         int             `json:"version"`
-	Fingerprint     string          `json:"fingerprint_sha256"`
-	NotBefore       time.Time       `json:"not_before"`
-	NotAfter        time.Time       `json:"not_after"`
-	DeployASAP      bool            `json:"deploy_asap,omitempty"`
-	InstallMode     string          `json:"install_mode"`
-	CertPath        string          `json:"cert_path"`
-	KeyPath         string          `json:"key_path"`
-	ChainPath       string          `json:"chain_path"`
-	FullchainPath   string          `json:"fullchain_path"`
-	CombinedPath    string          `json:"combined_path"`
-	RestartOverride json.RawMessage `json:"restart_override,omitempty"`
+	DomainID           uuid.UUID       `json:"domain_id"`
+	FQDN               string          `json:"fqdn"`
+	Version            int             `json:"version"`
+	Fingerprint        string          `json:"fingerprint_sha256"`
+	LeafSHA256         string          `json:"leaf_sha256,omitempty"`
+	NotBefore          time.Time       `json:"not_before"`
+	NotAfter           time.Time       `json:"not_after"`
+	DeployASAP         bool            `json:"deploy_asap,omitempty"`
+	ResubmitGeneration int             `json:"resubmit_generation"`
+	InstallMode        string          `json:"install_mode"`
+	CertPath           string          `json:"cert_path"`
+	KeyPath            string          `json:"key_path"`
+	ChainPath          string          `json:"chain_path"`
+	FullchainPath      string          `json:"fullchain_path"`
+	CombinedPath       string          `json:"combined_path"`
+	RestartOverride    json.RawMessage `json:"restart_override,omitempty"`
 }
 
 // ClientCertAssignment is one mtls_client managed certificate assigned to the
 // polling server. Name is the install directory under the agent's cert_root.
 type ClientCertAssignment struct {
-	ManagedCertID   uuid.UUID       `json:"managed_cert_id"`
-	Name            string          `json:"name"`
-	Version         int             `json:"version"`
-	Fingerprint     string          `json:"fingerprint_sha256"`
-	NotBefore       time.Time       `json:"not_before"`
-	NotAfter        time.Time       `json:"not_after"`
-	DeployASAP      bool            `json:"deploy_asap,omitempty"`
-	InstallMode     string          `json:"install_mode"`
-	CertPath        string          `json:"cert_path"`
-	KeyPath         string          `json:"key_path"`
-	ChainPath       string          `json:"chain_path"`
-	FullchainPath   string          `json:"fullchain_path"`
-	CombinedPath    string          `json:"combined_path"`
-	RestartOverride json.RawMessage `json:"restart_override,omitempty"`
+	ManagedCertID      uuid.UUID       `json:"managed_cert_id"`
+	Name               string          `json:"name"`
+	Version            int             `json:"version"`
+	Fingerprint        string          `json:"fingerprint_sha256"`
+	LeafSHA256         string          `json:"leaf_sha256,omitempty"`
+	NotBefore          time.Time       `json:"not_before"`
+	NotAfter           time.Time       `json:"not_after"`
+	DeployASAP         bool            `json:"deploy_asap,omitempty"`
+	ResubmitGeneration int             `json:"resubmit_generation"`
+	InstallMode        string          `json:"install_mode"`
+	CertPath           string          `json:"cert_path"`
+	KeyPath            string          `json:"key_path"`
+	ChainPath          string          `json:"chain_path"`
+	FullchainPath      string          `json:"fullchain_path"`
+	CombinedPath       string          `json:"combined_path"`
+	RestartOverride    json.RawMessage `json:"restart_override,omitempty"`
 }
 
 // PollResponse is the server-authoritative state returned to an agent.
@@ -109,7 +113,7 @@ type ApplyResultInput struct {
 func (s *Services) AgentPoll(ctx context.Context, srv *domain.Server, in AgentPollInput) (*PollResponse, error) {
 	if ver := normalizeAgentVersion(in.AgentVersion); ver != "" && ver != srv.AgentVersion {
 		srv.AgentVersion = ver
-		if err := s.Store.UpdateServer(ctx, srv); err != nil {
+		if err := s.Store.UpdateServerAgentVersion(ctx, srv.ID, ver); err != nil {
 			return nil, fmt.Errorf("agent poll: update version: %w", err)
 		}
 	}
@@ -147,8 +151,9 @@ func (s *Services) AgentPoll(ctx context.Context, srv *domain.Server, in AgentPo
 	for _, m := range managed {
 		cc := ClientCertAssignment{
 			ManagedCertID: m.mc.ID, Name: m.mc.Name, Version: m.mv.Version,
-			Fingerprint: m.cert.FingerprintSHA256, NotBefore: m.cert.NotBefore, NotAfter: m.cert.NotAfter,
-			DeployASAP: m.mv.DeployASAP,
+			Fingerprint: m.cert.FingerprintSHA256, LeafSHA256: m.cert.LeafSHA256,
+			NotBefore: m.cert.NotBefore, NotAfter: m.cert.NotAfter,
+			DeployASAP: m.mv.DeployASAP, ResubmitGeneration: m.mv.ResubmitGeneration,
 			InstallMode: m.ms.InstallMode, CertPath: m.ms.CertPath, KeyPath: m.ms.KeyPath,
 			ChainPath: m.ms.ChainPath, FullchainPath: m.ms.FullchainPath, CombinedPath: m.ms.CombinedPath,
 		}
@@ -160,8 +165,9 @@ func (s *Services) AgentPoll(ctx context.Context, srv *domain.Server, in AgentPo
 	for _, a := range assignments {
 		pd := PollDomain{
 			DomainID: a.domain.ID, FQDN: a.domain.FQDN, Version: a.dc.Version,
-			Fingerprint: a.cert.FingerprintSHA256, NotBefore: a.cert.NotBefore, NotAfter: a.cert.NotAfter,
-			DeployASAP: a.dc.DeployASAP,
+			Fingerprint: a.cert.FingerprintSHA256, LeafSHA256: a.cert.LeafSHA256,
+			NotBefore: a.cert.NotBefore, NotAfter: a.cert.NotAfter,
+			DeployASAP: a.dc.DeployASAP, ResubmitGeneration: a.dc.ResubmitGeneration,
 			InstallMode: a.ds.InstallMode, CertPath: a.ds.CertPath, KeyPath: a.ds.KeyPath,
 			ChainPath: a.ds.ChainPath, FullchainPath: a.ds.FullchainPath, CombinedPath: a.ds.CombinedPath,
 		}

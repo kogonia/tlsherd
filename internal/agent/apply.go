@@ -17,12 +17,24 @@ import (
 )
 
 const (
-	applyDeadline     = 5 * time.Minute
-	restartTimeout    = 60 * time.Second
 	postCheckAttempts = 5
 	postCheckDelay    = 2 * time.Second
 	maxOutputInDetail = 2048
 )
+
+func durationOr(d agentcfg.Duration, fallback time.Duration) time.Duration {
+	if v := d.Std(); v > 0 {
+		return v
+	}
+	return fallback
+}
+
+// applyDeadlineFor is verify timeout + restart timeout + apply offset.
+func applyDeadlineFor(rt agentcfg.Config) time.Duration {
+	return durationOr(rt.Verify.Timeout, agentcfg.DefaultVerifyTimeout) +
+		durationOr(rt.Restart.Timeout, agentcfg.DefaultRestartTimeout) +
+		durationOr(rt.ApplyTimeoutOffset, agentcfg.DefaultApplyTimeoutOffset)
+}
 
 // syncDomains reconciles every assigned domain (one apply at a time). A
 // per-domain failure does not stop other domains; ErrUnauthorized aborts.
@@ -87,11 +99,15 @@ func (a *Agent) processDomain(ctx context.Context, asg Assignment) error {
 	// Trust the live install under <cert_root>/<fqdn>/current, not state alone.
 	// state.json can claim a fingerprint while an operator wiped symlinks or
 	// restored older PEMs; skipping then would leave the host forever stale.
-	installed := installedFingerprint(l, rt.Install.CertName)
-	if installed == asg.Fingerprint {
+	_, _, chainName, _, _ := installSpec{inst: rt.Install}.names()
+	leafFP, bundleFP := installedIdentity(l, rt.Install.CertName, chainName)
+	installed := fingerprintMatches(asg.Fingerprint, leafFP, bundleFP)
+	genOK := ds.ResubmitGeneration == asg.ResubmitGeneration
+	if installed && genOK {
 		if ds.Fingerprint != asg.Fingerprint || ds.StagedFingerprint != "" {
 			ds.Fingerprint = asg.Fingerprint
 			ds.StagedFingerprint = ""
+			ds.ResubmitGeneration = asg.ResubmitGeneration
 			a.state.setCertState(asg, ds)
 			a.saveState()
 		}
@@ -105,13 +121,19 @@ func (a *Agent) processDomain(ctx context.Context, asg Assignment) error {
 		a.log.Info("extra publish paths out of date; re-applying",
 			"operation", "process", "domain", asg.FQDN, "fingerprint", asg.Fingerprint)
 	}
-	if ds.Fingerprint == asg.Fingerprint && installed != asg.Fingerprint {
+	if !genOK {
+		asg.forceFetch = true
+		a.log.Info("resubmit generation changed; re-fetching",
+			"operation", "process", "domain", asg.FQDN, "fingerprint", asg.Fingerprint,
+			"have", ds.ResubmitGeneration, "want", asg.ResubmitGeneration)
+	}
+	if ds.Fingerprint == asg.Fingerprint && !installed {
 		a.log.Info("state matches assignment but installed files do not; re-applying",
-			"operation", "process", "domain", asg.FQDN, "fingerprint", asg.Fingerprint, "installed", installed)
-		ds.Fingerprint = installed // report/backup previous from disk when known
+			"operation", "process", "domain", asg.FQDN, "fingerprint", asg.Fingerprint, "installed", leafFP)
+		ds.Fingerprint = leafFP // report/backup previous from disk when known
 		a.state.setCertState(asg, ds)
-	} else if ds.Fingerprint == "" && installed != "" {
-		ds.Fingerprint = installed
+	} else if ds.Fingerprint == "" && leafFP != "" {
+		ds.Fingerprint = leafFP
 		a.state.setCertState(asg, ds)
 	}
 
@@ -130,7 +152,7 @@ func (a *Agent) processDomain(ctx context.Context, asg Assignment) error {
 	// StagedFingerprint) is a rollback/reactivation — apply even outside the window.
 	_, verErr := os.Stat(l.versionDir(asg.Fingerprint))
 	knownVersion := verErr == nil && ds.StagedFingerprint != asg.Fingerprint
-	forceOutside := urgent || knownVersion || asg.DeployASAP
+	forceOutside := urgent || knownVersion || asg.DeployASAP || !genOK
 	if inWindow || forceOutside {
 		return a.apply(ctx, l, asg, ds, forceOutside && !inWindow)
 	}
@@ -143,7 +165,7 @@ func (a *Agent) fetchValidated(ctx context.Context, l layout, asg Assignment) (*
 	cn, kn, hn, _, _ := installSpec{inst: a.runtimeCFG().Install}.names()
 	verDir := l.versionDir(asg.Fingerprint)
 	_, statErr := os.Stat(filepath.Join(verDir, kn))
-	haveLocal := statErr == nil
+	haveLocal := statErr == nil && !asg.forceFetch
 
 	rctx, cancel := context.WithTimeout(ctx, requestTimeout*3)
 	defer cancel()
@@ -170,7 +192,7 @@ func (a *Agent) fetchValidated(ctx context.Context, l layout, asg Assignment) (*
 	if err != nil {
 		return nil, fmt.Errorf("validate: %w", err)
 	}
-	if p.Fingerprint != asg.Fingerprint {
+	if !p.MatchesFingerprint(asg.Fingerprint) {
 		return nil, fmt.Errorf("validate: fingerprint mismatch (got %s)", p.Fingerprint)
 	}
 	// Client certificates identify us to a partner; they need not cover a hostname.
@@ -191,7 +213,7 @@ func (a *Agent) stage(ctx context.Context, l layout, asg Assignment, ds DomainSt
 		log.Info("outside maintenance window; staging disabled")
 		return nil
 	}
-	if ds.StagedFingerprint == asg.Fingerprint {
+	if ds.StagedFingerprint == asg.Fingerprint && ds.StagedResubmitGeneration == asg.ResubmitGeneration {
 		log.Info("already staged; waiting for maintenance window to activate",
 			"fingerprint", asg.Fingerprint)
 		return nil
@@ -210,6 +232,7 @@ func (a *Agent) stage(ctx context.Context, l layout, asg Assignment, ds DomainSt
 		return a.failed(ctx, res, "stage", err)
 	}
 	ds.StagedFingerprint = asg.Fingerprint
+	ds.StagedResubmitGeneration = asg.ResubmitGeneration
 	a.state.setCertState(asg, ds)
 	a.saveState()
 	log.Info("staged outside maintenance window")
@@ -322,7 +345,7 @@ func (a *Agent) extrasSatisfied(l layout, asg Assignment) bool {
 
 // apply performs backup → install → verify → restart → post_check → report.
 func (a *Agent) apply(ctx context.Context, l layout, asg Assignment, ds DomainState, urgent bool) error {
-	ctx, cancel := context.WithTimeout(ctx, applyDeadline)
+	ctx, cancel := context.WithTimeout(ctx, applyDeadlineFor(a.runtimeCFG()))
 	defer cancel()
 	log := a.log.With("domain", asg.FQDN, "fingerprint", asg.Fingerprint, "operation", "apply")
 	res := ApplyResult{ApplyID: uuid.NewString(), FQDN: asg.FQDN, Fingerprint: asg.Fingerprint, PreviousFingerprint: ds.Fingerprint, Details: map[string]any{"urgent": urgent, "deploy_asap": asg.DeployASAP}}.forAssignment(asg)
@@ -389,12 +412,13 @@ func (a *Agent) apply(ctx context.Context, l layout, asg Assignment, ds DomainSt
 		}
 	}
 
-	if err := a.restart(ctx, restartArgv); err != nil {
+	if err := a.restart(ctx, restartArgv, rc.Timeout); err != nil {
 		res.Status = StatusRestartFailed
 		return rollback("restart", err)
 	}
 
 	ds.Fingerprint, ds.StagedFingerprint = asg.Fingerprint, ""
+	ds.ResubmitGeneration, ds.StagedResubmitGeneration = asg.ResubmitGeneration, 0
 	a.state.setCertState(asg, ds)
 	a.state.LastSuccess = a.clock.Now().UTC()
 	a.saveState()
@@ -456,10 +480,7 @@ func (a *Agent) report(ctx context.Context, res ApplyResult) error {
 func (a *Agent) runVerify(ctx context.Context, fqdn string) (string, error) {
 	rt := a.runtimeCFG()
 	v := rt.Verify
-	timeout := v.Timeout.Std()
-	if timeout <= 0 {
-		timeout = 30 * time.Second
-	}
+	timeout := durationOr(v.Timeout, agentcfg.DefaultVerifyTimeout)
 	vctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	argv := agentcfg.WrapVerifyArgv(renderArgv(v.Command, fqdn), rt.Restart)
@@ -470,8 +491,9 @@ func (a *Agent) runVerify(ctx context.Context, fqdn string) (string, error) {
 	return "", nil
 }
 
-func (a *Agent) restart(ctx context.Context, argv []string) error {
-	rctx, cancel := context.WithTimeout(ctx, restartTimeout)
+func (a *Agent) restart(ctx context.Context, argv []string, timeoutCfg agentcfg.Duration) error {
+	timeout := durationOr(timeoutCfg, agentcfg.DefaultRestartTimeout)
+	rctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	_, stderr, err := a.runner.Run(rctx, argv[0], argv[1:]...)
 	if err != nil {
@@ -543,11 +565,15 @@ func (a *Agent) postCheck(ctx context.Context, asg Assignment) error {
 			}
 		}
 		fp, err := a.opts.PostCheck(ctx, pc.Addr, sni)
-		if err == nil && fp == asg.Fingerprint {
+		want := asg.LeafSHA256
+		if want == "" {
+			want = asg.Fingerprint
+		}
+		if err == nil && fp == want {
 			return nil
 		}
 		if err == nil {
-			err = fmt.Errorf("endpoint serves fingerprint %s, expected %s", fp, asg.Fingerprint)
+			err = fmt.Errorf("endpoint serves fingerprint %s, expected %s", fp, want)
 		}
 		last = err
 	}

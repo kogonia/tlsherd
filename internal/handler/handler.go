@@ -122,6 +122,7 @@ func (h *Handler) mountAdminAPI(mux *http.ServeMux) {
 	mux.Handle("GET /api/v1/domains/{id}/groups", h.authed(h.getDomainGroups))
 	mux.Handle("PUT /api/v1/domains/{id}/groups", h.authed(h.setDomainGroups))
 	mux.Handle("PATCH /api/v1/domains/{id}/deploy-asap", h.authed(h.setDomainDeployASAP))
+	mux.Handle("POST /api/v1/domains/{id}/resubmit", h.authed(h.resubmitDomainCert))
 
 	// Certificates
 	mux.Handle("POST /api/v1/domains/{id}/certificates", h.authed(h.uploadCertificate))
@@ -149,6 +150,7 @@ func (h *Handler) mountAdminAPI(mux *http.ServeMux) {
 	mux.Handle("POST /api/v1/managed-certificates/{id}/certificates", h.authed(h.uploadManagedCert))
 	mux.Handle("GET /api/v1/managed-certificates/{id}/versions", h.authed(h.listManagedCertVersions))
 	mux.Handle("PATCH /api/v1/managed-certificates/{id}/deploy-asap", h.authed(h.setManagedDeployASAP))
+	mux.Handle("POST /api/v1/managed-certificates/{id}/resubmit", h.authed(h.resubmitManagedCert))
 	mux.Handle("GET /api/v1/managed-certificates/{id}/servers", h.authed(h.listManagedCertServers))
 	mux.Handle("PUT /api/v1/managed-certificates/{id}/servers/{serverID}", h.authed(h.upsertManagedCertServer))
 	mux.Handle("DELETE /api/v1/managed-certificates/{id}/servers/{serverID}", h.authed(h.removeManagedCertServer))

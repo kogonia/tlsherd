@@ -211,6 +211,14 @@
 
   const shortFp = (fp) => (fp || '').slice(0, 12);
 
+  function copyable(text) {
+    if (!text) return muted('—');
+    return h('span', {class: 'copyable'}, code(text), ' ', button('Copy', async () => {
+      try { await navigator.clipboard.writeText(text); toast('Copied', 'ok'); }
+      catch (e) { toast('Copy failed; select the text manually', 'error'); }
+    }));
+  }
+
   function statusBadge(s) {
     const kind = {active: 'ok', pending: 'warn', accepted: 'ok', rejected: 'bad', blocked_identity: 'bad', offline: 'warn', deleted: 'bad'}[s];
     return badge(s, kind);
@@ -336,13 +344,25 @@
   }
 
   // table: headers may be strings or {label, key, type, sortable}.
-  // opts = {sort, onSort(key, type)} for clickable headers.
+  // opts = {sort, onSort(key, type), onRowClick(index)} for clickable headers/rows.
   function table(headers, rows, empty, opts) {
     if (!rows.length) return h('p', {class: 'muted'}, empty || 'Nothing to show.');
     opts = opts || {};
     return h('div', {class: 'tablewrap'}, h('table', null,
       h('thead', null, h('tr', null, headers.map((col) => sortableTh(col, opts.sort, opts.onSort)))),
-      h('tbody', null, rows.map((r) => h('tr', null, r.map((c) => h('td', null, c)))))));
+      h('tbody', null, rows.map((r, i) => {
+        const clickable = typeof opts.onRowClick === 'function';
+        const tr = h('tr', clickable ? {class: 'row-clickable'} : null, r.map((c) => h('td', null, c)));
+        if (clickable) {
+          tr.addEventListener('click', (ev) => {
+            if (ev.target.closest('a, button, input, select, textarea, label')) return;
+            const sel = window.getSelection && window.getSelection();
+            if (sel && String(sel).length) return;
+            opts.onRowClick(i, r);
+          });
+        }
+        return tr;
+      }))));
   }
 
   const PAGE_SIZE_ALL = 1000;
@@ -576,12 +596,200 @@
     return {list, map: new Map(list.map((s) => [s.id, s]))};
   }
 
-  // checkboxList renders groups as checkboxes; values() returns the selected ids.
-  function groupPicker(groups, selected) {
-    const sel = new Set(selected || []);
-    const boxes = groups.map((g) => ({id: g.id, el: checkbox('g', g.name, sel.has(g.id), g.id)}));
-    const node = h('div', null, boxes.length ? boxes.map((b) => b.el) : muted('No groups available.'));
-    return {node, values: () => boxes.filter((b) => b.el.querySelector('input').checked).map((b) => b.id)};
+  // searchableSelect: type-to-filter single picker. The returned node has .value.
+  function searchableSelect(opts) {
+    opts = opts || {};
+    const getOptions = typeof opts.getOptions === 'function'
+      ? opts.getOptions
+      : () => (opts.options || []).map((o) => Array.isArray(o) ? {value: o[0], label: o[1]} : o);
+    let value = opts.value != null ? String(opts.value) : '';
+    let disabled = !!opts.disabled;
+    let open = false;
+    const placeholder = opts.placeholder || 'Search…';
+    const inputEl = h('input', {
+      type: 'text', class: 'searchable-select-input', autocomplete: 'off',
+      placeholder, disabled: disabled || undefined,
+    });
+    const list = h('div', {class: 'searchable-select-list', hidden: true});
+    const node = h('div', {class: 'searchable-select'}, inputEl, list);
+
+    function options() { return getOptions() || []; }
+    function labelFor(v) {
+      if (v === '' || v == null) return '';
+      const hit = options().find((o) => String(o.value) === String(v));
+      return hit ? hit.label : String(v);
+    }
+    function syncInput() { inputEl.value = labelFor(value); }
+    function close() { open = false; list.hidden = true; syncInput(); }
+    function paint() {
+      const q = (inputEl.value || '').toLowerCase().trim();
+      const selected = labelFor(value).toLowerCase();
+      const filter = q && q !== selected ? q : '';
+      list.replaceChildren();
+      let n = 0;
+      for (const o of options()) {
+        const hay = ((o.label || '') + ' ' + String(o.value || '')).toLowerCase();
+        if (filter && !hay.includes(filter)) continue;
+        const btn = h('button', {
+          type: 'button',
+          class: 'searchable-select-item' + (String(o.value) === value ? ' active' : ''),
+        }, o.label);
+        btn.addEventListener('mousedown', (ev) => {
+          ev.preventDefault();
+          value = o.value == null ? '' : String(o.value);
+          close();
+          node.dispatchEvent(new Event('change'));
+          if (opts.onChange) opts.onChange(value);
+        });
+        list.append(btn);
+        n++;
+        if (n >= (opts.max || 80)) break;
+      }
+      if (!n) list.append(h('div', {class: 'searchable-select-empty'}, options().length ? 'No matches' : 'No items'));
+      list.hidden = false;
+      open = true;
+    }
+    inputEl.addEventListener('focus', () => { if (!disabled) paint(); });
+    inputEl.addEventListener('input', () => { if (!disabled) paint(); });
+    inputEl.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape') { ev.preventDefault(); close(); }
+    });
+    document.addEventListener('mousedown', (ev) => {
+      if (!open) return;
+      if (node.contains(ev.target)) return;
+      close();
+    });
+    Object.defineProperty(node, 'value', {
+      get() { return value; },
+      set(v) { value = v == null ? '' : String(v); syncInput(); },
+    });
+    Object.defineProperty(node, 'disabled', {
+      get() { return disabled; },
+      set(d) { disabled = !!d; inputEl.disabled = disabled; if (disabled) close(); },
+    });
+    syncInput();
+    return node;
+  }
+
+  // searchableMultiSelect: trigger + searchable checklist + selected list with × remove.
+  function searchableMultiSelect(opts) {
+    opts = opts || {};
+    const options = (opts.options || []).map((o) => ({
+      id: String(o.id != null ? o.id : o.value),
+      label: o.label || o.name || String(o.id || o.value),
+    }));
+    const byId = new Map(options.map((o) => [o.id, o]));
+    const selected = new Set((opts.selectedIds || []).map(String));
+    let query = '';
+    let open = false;
+    const label = opts.label || 'Items';
+    const trigger = h('button', {type: 'button', class: 'searchable-multiselect-trigger'}, '');
+    const menu = h('div', {class: 'searchable-multiselect-menu', hidden: true});
+    const selectedList = h('ul', {class: 'searchable-multiselect-selected'});
+    const wrap = h('div', {class: 'searchable-multiselect-wrap'}, trigger, menu);
+    const node = h('div', {class: 'searchable-multiselect'}, wrap, selectedList);
+
+    function emit() { if (opts.onChange) opts.onChange([...selected]); }
+    function triggerText() {
+      if (!selected.size) return label + ' ▾';
+      if (selected.size === 1) {
+        const id = [...selected][0];
+        return ((byId.get(id) && byId.get(id).label) || id) + ' ▾';
+      }
+      return selected.size + ' selected ▾';
+    }
+    function paintTrigger() { trigger.textContent = triggerText(); }
+    function paintSelected() {
+      selectedList.replaceChildren();
+      if (!selected.size) {
+        selectedList.append(h('li', {class: 'muted'}, opts.selectedEmptyText || 'None selected'));
+        return;
+      }
+      [...selected].sort((a, b) => {
+        const la = String((byId.get(a) && byId.get(a).label) || a).toLowerCase();
+        const lb = String((byId.get(b) && byId.get(b).label) || b).toLowerCase();
+        return la.localeCompare(lb);
+      }).forEach((id) => {
+        const name = (byId.get(id) && byId.get(id).label) || id;
+        selectedList.append(h('li', null, h('span', null, name),
+          button('×', () => { selected.delete(id); paintTrigger(); paintSelected(); if (open) paintMenu(); emit(); })));
+      });
+    }
+    function matching() {
+      const q = query.trim().toLowerCase();
+      if (!q) return options;
+      return options.filter((o) => (o.label + ' ' + o.id).toLowerCase().includes(q));
+    }
+    function paintMenu() {
+      const search = menu.querySelector('.searchable-multiselect-search');
+      const list = menu.querySelector('.searchable-multiselect-list');
+      if (!list) return;
+      list.replaceChildren();
+      const matched = matching();
+      if (!matched.length) {
+        list.append(h('div', {class: 'muted'}, options.length ? 'No matches' : 'No items'));
+      } else {
+        matched.forEach((o) => {
+          const box = h('input', {type: 'checkbox', checked: selected.has(o.id)});
+          box.addEventListener('change', () => {
+            if (box.checked) selected.add(o.id); else selected.delete(o.id);
+            paintTrigger(); paintSelected(); emit();
+          });
+          list.append(h('label', {class: 'check'}, box, o.label));
+        });
+      }
+      if (search) search.value = query;
+    }
+    function renderMenu() {
+      menu.replaceChildren();
+      const search = h('input', {
+        type: 'search', class: 'searchable-multiselect-search',
+        placeholder: opts.placeholder || 'Search…', autocomplete: 'off', value: query,
+      });
+      search.addEventListener('click', (ev) => ev.stopPropagation());
+      search.addEventListener('input', () => { query = search.value; paintMenu(); });
+      const list = h('div', {class: 'searchable-multiselect-list'});
+      const actions = h('div', {class: 'searchable-multiselect-actions'},
+        button('Select all', () => { matching().forEach((o) => selected.add(o.id)); paintTrigger(); paintSelected(); paintMenu(); emit(); }),
+        button('Deselect all', () => { matching().forEach((o) => selected.delete(o.id)); paintTrigger(); paintSelected(); paintMenu(); emit(); }));
+      menu.append(search, list, actions);
+      paintMenu();
+    }
+    function setOpen(next) {
+      open = next;
+      if (open) {
+        query = '';
+        renderMenu();
+        menu.hidden = false;
+        setTimeout(() => {
+          document.addEventListener('click', onDoc);
+          const s = menu.querySelector('.searchable-multiselect-search');
+          if (s) s.focus();
+        }, 0);
+      } else {
+        menu.hidden = true;
+        document.removeEventListener('click', onDoc);
+      }
+    }
+    function onDoc(ev) { if (!wrap.contains(ev.target)) setOpen(false); }
+    trigger.addEventListener('click', (ev) => { ev.stopPropagation(); setOpen(!open); });
+    paintTrigger();
+    paintSelected();
+    return {node, values: () => [...selected], setSelected: (ids) => {
+      selected.clear();
+      (ids || []).forEach((id) => selected.add(String(id)));
+      paintTrigger(); paintSelected(); if (open) paintMenu(); emit();
+    }};
+  }
+
+  // checkboxList renders groups as a searchable multiselect; values() returns the selected ids.
+  function groupPicker(groups, selected, label) {
+    return searchableMultiSelect({
+      options: (groups || []).map((g) => ({id: g.id, label: g.name || g.fqdn || g.id})),
+      selectedIds: selected || [],
+      label: label || 'Groups',
+      selectedEmptyText: 'None selected',
+    });
   }
 
   // ------------------------------------------------- timezone picker
@@ -778,6 +986,11 @@
     ]},
     {group: 'Backups', fields: [
       {p: 'backups.keep', l: 'Backups to keep', t: 'number'},
+    ]},
+    {group: 'Timeouts', fields: [
+      {p: 'verify.timeout', l: 'Verify timeout', t: 'text', help: 'Time duration, e.g. 30s.'},
+      {p: 'restart.timeout', l: 'Reload/restart timeout', t: 'text', help: 'Time duration, e.g. 60s.'},
+      {p: 'apply_timeout_offset', l: 'Apply timeout offset', t: 'text', help: 'Whole job deadline = verify timeout + restart timeout + this offset. Default 2m.'},
     ]},
   ];
 
@@ -1201,8 +1414,8 @@
       let decision;
       if (pending) {
         const name = input('display_name', '', {placeholder: 'display name (optional)'});
-        const opts = [['', '— create new server —']].concat(servers.map((s) => [s.id, serverLabel(s) + (s.key_prefix ? ' [' + s.key_prefix + ']' : '')]));
-        const linkSel = select('link_server_id', opts, e.previous_server_id || '');
+        const opts = [{value: '', label: '— create new server —'}].concat(servers.map((s) => ({value: s.id, label: serverLabel(s) + (s.key_prefix ? ' [' + s.key_prefix + ']' : '')})));
+        const linkSel = searchableSelect({options: opts, value: e.previous_server_id || '', placeholder: 'Link existing server…'});
         const identity = e.reason === 'identity_ip_changed' || e.reason === 'identity_key_changed';
         decision = h('div', null,
           identity ? h('div', {class: 'small error'}, 'Identity change: accept only if you trust this host; it re-binds the existing server.') : null,
@@ -1474,7 +1687,8 @@
           h('dt', null, 'SANs'), h('dd', null, (c.sans || []).join(', ')),
           h('dt', null, 'Issuer'), h('dd', null, c.issuer_cn),
           h('dt', null, 'Valid until'), h('dd', null, expiryBadge(c.not_after)),
-          h('dt', null, 'Fingerprint'), h('dd', null, code(c.fingerprint_sha256)),
+          h('dt', null, 'Fingerprint'), h('dd', null, copyable(c.fingerprint_sha256)),
+          c.leaf_sha256 ? [h('dt', null, 'Leaf SHA-256'), h('dd', null, copyable(c.leaf_sha256))] : null,
           h('dt', null, 'Key'), h('dd', null, c.key_algo + ' ' + c.key_bits),
         ] : null);
       const save = button('Save notes & groups', async (b) => {
@@ -1555,15 +1769,20 @@
         const asapToggle = v.is_current ? button(v.deploy_asap ? 'Clear ASAP' : 'Mark ASAP', async (b) => {
           if (await act(b, () => api('PATCH', base + '/deploy-asap', {deploy_asap: !v.deploy_asap}), 'Deploy ASAP updated')) reload();
         }) : null;
+        const resubmit = v.is_current ? button('Resubmit', async (b) => {
+          if (!confirm('Reinstall the current certificate on assigned servers?')) return;
+          if (await act(b, () => api('POST', base + '/resubmit'), 'Resubmit queued')) reload();
+        }) : null;
         return [
           'v' + v.version,
           v.is_current ? [badge('current', 'ok'), asapBadge] : '',
           h('span', {title: fp}, code(shortFp(fp))),
+          c.leaf_sha256 ? h('span', {title: c.leaf_sha256}, code(shortFp(c.leaf_sha256))) : muted('—'),
           c.subject_cn || '',
           expiryBadge(c.not_after),
           h('div', {class: 'small'}, fmt(v.activated_at), v.reason ? h('div', {class: 'muted'}, v.reason) : null),
           certDownloadParts(fp, c),
-          v.is_current ? (asapToggle || muted('current')) : btns(
+          v.is_current ? btns(asapToggle, resubmit) : btns(
             button('Roll back', async (b) => {
               const reason = prompt('Reason for rolling back to v' + v.version + ' (optional):', '');
               if (reason === null) return;
@@ -1575,8 +1794,8 @@
             }, 'danger')),
         ];
       });
-      return section('Versions', table(['Version', '', 'Fingerprint', 'Subject CN', 'Expires', 'Activated', 'Download', ''], rows, 'No certificate uploaded yet.'),
-        h('p', {class: 'help'}, 'Rollback re-activates an older version. Delete removes a non-current version from history (and unused certificate files). Missing chain/key stay inactive.'));
+      return section('Versions', table(['Version', '', 'Fingerprint', 'Leaf SHA-256', 'Subject CN', 'Expires', 'Activated', 'Download', ''], rows, 'No certificate uploaded yet.'),
+        h('p', {class: 'help'}, 'Fingerprint is the deployable bundle id for new uploads. Leaf SHA-256 matches openssl x509 -fingerprint -sha256. Same leaf with a new chain is a new version. Resubmit reinstalls the current bytes. Rollback re-activates an older version. Delete removes a non-current version from history (and unused certificate files). Missing chain/key stay inactive.'));
     }
 
     // domainServerEditor: Add/Edit panel for one domain↔server assignment.
@@ -1584,8 +1803,12 @@
       const initial = opts.initial || {};
       const locked = !!opts.locked;
       const serverOpts = (opts.servers || []).map((s) => [s.id, s.label || serverLabel(s)]);
-      const sSel = select('server_id', serverOpts.length ? serverOpts : [['', '—']], initial.server_id || (serverOpts[0] && serverOpts[0][0]) || '');
-      if (locked) sSel.disabled = true;
+      const sSel = searchableSelect({
+        options: (opts.servers || []).map((s) => ({value: s.id, label: s.label || serverLabel(s)})),
+        value: initial.server_id || ((opts.servers || [])[0] && opts.servers[0].id) || '',
+        placeholder: 'Search servers…',
+        disabled: locked,
+      });
       const mode = select('install_mode', [['', 'agent default'], ['symlink', 'symlink'], ['copy', 'copy']], initial.install_mode || '');
       const inputs = {
         cert_path: input('cert_path', initial.cert_path || '', {placeholder: 'leaf only, e.g. {domain}-leaf.crt'}),
@@ -1705,7 +1928,9 @@
 
       return section('Servers & paths',
         h('div', {class: 'toolbar'}, button('Add server', openAdd, 'primary')),
-        table(['Server', 'Mode', 'Cert', 'Key', 'Chain', 'Fullchain', 'Combined', 'Restart override', ''], rows, 'Not assigned to any server.'),
+        table(['Server', 'Mode', 'Cert', 'Key', 'Chain', 'Fullchain', 'Combined', 'Restart override', ''], rows, 'Not assigned to any server.', {
+          onRowClick: (i) => openEdit(assigned[i]),
+        }),
         editorHost);
     }
 
@@ -2015,12 +2240,13 @@
         ];
       });
 
-      const boxes = allDomains.map((d) => ({
-        id: d.id,
-        el: checkbox('domain_map', d.fqdn, current.has(d.id), d.id),
-      }));
+      const mapPicker = searchableMultiSelect({
+        options: allDomains.map((d) => ({id: d.id, label: d.fqdn})),
+        selectedIds: [...current],
+        label: 'Domains',
+      });
       const apply = button('Apply mapping', async (b) => {
-        const selected = new Set(boxes.filter((x) => x.el.querySelector('input').checked).map((x) => x.id));
+        const selected = new Set(mapPicker.values());
         const add = [...selected].filter((id) => !current.has(id));
         const remove = [...current].filter((id) => !selected.has(id));
         if (!add.length && !remove.length) {
@@ -2047,9 +2273,8 @@
           'Domains deployed to this server. Path and install overrides are edited on the domain page; here you map or unmap domains.'),
         table(['Domain', 'Mode', 'Cert', 'Key', 'Fullchain', 'Combined', ''], mappedRows, 'No domains mapped to this server.'),
         h('h3', null, 'Map domains'),
-        h('div', {class: 'checks domain-map'},
-          boxes.length ? boxes.map((x) => x.el) : muted('No domains available.')),
-        h('p', {class: 'help'}, 'Check domains to deploy here, uncheck to remove. Apply asks for confirmation. New mappings use agent defaults until you edit paths on the domain.'),
+        allDomains.length ? mapPicker.node : muted('No domains available.'),
+        h('p', {class: 'help'}, 'Select domains to deploy here. Apply asks for confirmation. New mappings use agent defaults until you edit paths on the domain.'),
         h('p', null, apply));
     }
 
@@ -2145,13 +2370,16 @@
       const verifyTimeout = input('verify_timeout', (src.verify && src.verify.timeout) || '30s');
       const verifyPreview = h('div', {class: 'cmd-preview'});
       const restartName = input('restart_name', (src.restart && src.restart.name) || '');
+      const restartTimeout = input('restart_timeout', (src.restart && src.restart.timeout) || '60s');
+      const applyOffset = input('apply_timeout_offset', src.apply_timeout_offset || '2m');
       const reloadOnly = h('input', {type: 'checkbox', checked: !!(src.restart && src.restart.reload_only)});
       const restartCmd = h('textarea', {name: 'restart_command', rows: 3}, (src.restart && src.restart.command || []).join('\n'));
-      const nameField = field('Unit / container name', restartName);
+      const nameField = field('Unit name', restartName);
+      const containerHost = h('div', {class: 'container-name-host'});
       const reloadField = h('label', {class: 'check'}, reloadOnly, 'Reload instead of restart');
       const cmdField = field('Command', restartCmd, 'One argument per line. Supports {domain}.');
       const restartPreview = h('div', {class: 'cmd-preview'});
-      const restartFields = h('div', {class: 'restart-fields'}, nameField, reloadField, cmdField, restartPreview);
+      const restartFields = h('div', {class: 'restart-fields'}, nameField, field('Timeout', restartTimeout, 'Reload/restart command timeout.'), reloadField, cmdField, restartPreview);
       const installMode = select('install_mode', ['symlink', 'copy'], (src.install && src.install.mode) || 'symlink');
       const certName = input('cert_name', (src.install && src.install.cert_name) || 'cert.pem', {placeholder: 'cert.pem'});
       const keyName = input('key_name', (src.install && src.install.key_name) || 'key.pem', {placeholder: 'key.pem'});
@@ -2178,19 +2406,19 @@
         if (deploy === 'docker') {
           return {
             verify: {command: (n && baseVerify.length) ? ['docker', 'exec', n].concat(baseVerify) : baseVerify.slice(), timeout},
-            restart: {type: 'docker', name: n, reload_only: reload.length > 0, command: reload.slice()},
+            restart: {type: 'docker', name: n, reload_only: reload.length > 0, command: reload.slice(), timeout: '60s'},
           };
         }
         if (deploy === 'exec') {
           const cmd = reload.length ? reload.slice() : baseVerify.slice();
           return {
             verify: {command: baseVerify.slice(), timeout},
-            restart: {type: 'exec', name: '', reload_only: false, command: cmd},
+            restart: {type: 'exec', name: '', reload_only: false, command: cmd, timeout: '60s'},
           };
         }
         return {
           verify: {command: baseVerify.slice(), timeout},
-          restart: {type: 'systemd', name: n, reload_only: true, command: []},
+          restart: {type: 'systemd', name: n, reload_only: true, command: [], timeout: '60s'},
         };
       }
 
@@ -2203,6 +2431,7 @@
         verifyCmd.value = (preset.verify.command || []).join('\n');
         verifyTimeout.value = preset.verify.timeout || '30s';
         restartName.value = preset.restart.name || '';
+        restartTimeout.value = preset.restart.timeout || '60s';
         reloadOnly.checked = !!preset.restart.reload_only;
         restartCmd.value = (preset.restart.command || []).join('\n');
         syncRestartFields();
@@ -2211,14 +2440,23 @@
 
       function syncRestartFields() {
         const t = deploySel.value || 'systemd';
-        const showName = t === 'systemd' || t === 'docker';
+        const showName = t === 'systemd';
         const showReload = t === 'systemd' || t === 'docker';
         const showCmd = t === 'exec' || (t === 'docker' && reloadOnly.checked);
         nameField.classList.toggle('hidden-field', !showName);
         reloadField.classList.toggle('hidden-field', !showReload);
         cmdField.classList.toggle('hidden-field', !showCmd);
-        if (nameField.firstChild && nameField.firstChild.nodeType === 3) {
-          nameField.firstChild.textContent = t === 'docker' ? 'Container name' : 'Unit name';
+        if (t === 'docker') {
+          if (!containerHost.contains(restartName)) {
+            containerHost.replaceChildren(field('Container name', restartName, 'Used for docker exec verify and docker restart or reload.'));
+          }
+          containerHost.hidden = false;
+        } else {
+          if (containerHost.contains(restartName) || containerHost.childNodes.length) {
+            containerHost.replaceChildren();
+          }
+          containerHost.hidden = true;
+          if (t === 'systemd' && !nameField.contains(restartName)) nameField.append(restartName);
         }
         if (t === 'systemd') {
           restartName.placeholder = 'e.g. nginx';
@@ -2291,7 +2529,7 @@
 
       function readLocal() {
         const t = deploySel.value || 'systemd';
-        const restart = {type: t, name: '', reload_only: false, command: []};
+        const restart = {type: t, name: '', reload_only: false, command: [], timeout: restartTimeout.value.trim() || '60s'};
         if (t === 'systemd') {
           restart.name = restartName.value.trim();
           restart.reload_only = reloadOnly.checked;
@@ -2306,6 +2544,7 @@
           service: svcSel.value,
           verify: {command: lines(verifyCmd), timeout: verifyTimeout.value.trim() || '30s'},
           restart,
+          apply_timeout_offset: applyOffset.value.trim() || '2m',
           install: {
             mode: installMode.value,
             cert_name: certName.value.trim() || 'cert.pem',
@@ -2350,12 +2589,14 @@
           h('div', {class: 'row row-top'},
             field('Web service', svcSel, 'Software that serves TLS (fills verify/reload recipes).'),
             field('Start method', deploySel, 'How the agent signals that software after a cert update (systemd, docker, or a custom command).')),
-          h('p', {class: 'help'}, 'Changing either refills pre-start validation and restart for that combination (e.g. nginx + docker → docker exec … nginx -t).')),
+          h('p', {class: 'help'}, 'Changing either refills pre-start validation and restart for that combination (e.g. nginx + docker → docker exec … nginx -t).'),
+          containerHost),
         h('fieldset', null, h('legend', null, 'Pre-start (validation)'),
           field('Command', verifyCmd, 'One argument per line. Empty disables the check. Runs after files are switched, before restart.'),
-          field('Timeout', verifyTimeout),
+          field('Timeout', verifyTimeout, 'Independent of the reload/restart timeout.'),
           verifyPreview),
         h('fieldset', null, h('legend', null, 'Restart'), restartFields),
+        field('Apply timeout offset', applyOffset, 'Whole job deadline = verify timeout + restart timeout + this offset (default 2m).'),
         h('fieldset', null, h('legend', null, 'Install & paths'),
           field('Install mode', installMode),
           h('div', null,
@@ -2571,13 +2812,15 @@
       const display = input('display_name', m.display_name || '');
       const notes = h('textarea', {name: 'notes', rows: 2}, '');
       notes.value = m.notes || '';
-      const picker = groupPicker((domains || []).map((d) => ({id: d.id, name: d.fqdn})), m.domain_ids || []);
+      const picker = groupPicker((domains || []).map((d) => ({id: d.id, name: d.fqdn})), m.domain_ids || [], 'Domains');
       const info = h('dl', {class: 'kv'},
         h('dt', null, 'Slug'), h('dd', null, code(m.name)),
         h('dt', null, 'Kind'), h('dd', null, badge(managedKindLabel(m.kind), m.kind === 'mtls_client' ? 'info' : '')),
         h('dt', null, 'Key'), h('dd', null, m.has_key ? badge('present', 'ok') : muted('none')),
         h('dt', null, 'Current'), h('dd', null, c ? ['v' + m.current_version, ' · ', expiryBadge(c.not_after), ' · ', code(shortFp(c.fingerprint_sha256))] : muted('no certificate')),
-        c ? [h('dt', null, 'Subject'), h('dd', null, c.subject_cn || '—'),
+        c ? [h('dt', null, 'Fingerprint'), h('dd', null, copyable(c.fingerprint_sha256)),
+          c.leaf_sha256 ? [h('dt', null, 'Leaf SHA-256'), h('dd', null, copyable(c.leaf_sha256))] : null,
+          h('dt', null, 'Subject'), h('dd', null, c.subject_cn || '—'),
           h('dt', null, 'Issuer'), h('dd', null, c.issuer_cn || '—')] : null);
       const save = button('Save', async (b) => {
         const body = {
@@ -2667,20 +2910,25 @@
         const asapToggle = v.is_current ? button(v.deploy_asap ? 'Clear ASAP' : 'Mark ASAP', async (b) => {
           if (await act(b, () => api('PATCH', base + '/deploy-asap', {deploy_asap: !v.deploy_asap}), 'Deploy ASAP updated')) reload();
         }) : null;
+        const resubmit = v.is_current ? button('Resubmit', async (b) => {
+          if (!confirm('Reinstall the current certificate on assigned servers?')) return;
+          if (await act(b, () => api('POST', base + '/resubmit'), 'Resubmit queued')) reload();
+        }) : null;
         return [
           'v' + v.version,
           v.is_current ? [badge('current', 'ok'), asapBadge] : '',
           h('span', {title: fp}, code(shortFp(fp))),
+          c.leaf_sha256 ? h('span', {title: c.leaf_sha256}, code(shortFp(c.leaf_sha256))) : muted('—'),
           c.subject_cn || '',
           expiryBadge(c.not_after),
           h('div', {class: 'small'}, fmt(v.activated_at), v.reason ? h('div', {class: 'muted'}, v.reason) : null),
           certDownloadParts(fp, c),
-          asapToggle || '',
+          v.is_current ? btns(asapToggle, resubmit) : '',
         ];
       });
       return section('Versions',
-        table(['Version', '', 'Fingerprint', 'Subject', 'Expires', 'Activated', 'Download', ''], rows, 'No certificate uploaded yet.'),
-        h('p', {class: 'help'}, 'Missing chain/key stay inactive. Key download is administrators only.'));
+        table(['Version', '', 'Fingerprint', 'Leaf SHA-256', 'Subject', 'Expires', 'Activated', 'Download', ''], rows, 'No certificate uploaded yet.'),
+        h('p', {class: 'help'}, 'Fingerprint is the deployable bundle id for new uploads. Leaf SHA-256 matches openssl x509 -fingerprint -sha256. Resubmit reinstalls the current bytes. Missing chain/key stay inactive. Key download is administrators only.'));
     }
 
     async function assignSection() {
@@ -2702,8 +2950,12 @@
           : srv.list.filter((s) => !assignedIds.has(s.id)).map((s) => ({id: s.id, label: serverLabel(s)}));
         if (!available.length) { toast('No servers available', 'error'); return; }
         const initial = a || {};
-        const sSel = select('server_id', available.map((s) => [s.id, s.label]), initial.server_id || available[0].id);
-        if (locked) sSel.disabled = true;
+        const sSel = searchableSelect({
+          options: available.map((s) => ({value: s.id, label: s.label})),
+          value: initial.server_id || available[0].id,
+          placeholder: 'Search servers…',
+          disabled: locked,
+        });
         const mode = select('install_mode', [['', 'agent default'], ['symlink', 'symlink'], ['copy', 'copy']], initial.install_mode || '');
         const inputs = {
           cert_path: input('cert_path', initial.cert_path || '', {placeholder: 'leaf only, e.g. {domain}-leaf.crt'}),
@@ -2757,7 +3009,9 @@
       });
       return section('Servers',
         h('div', {class: 'toolbar'}, button('Add server', () => openEditor(null), 'primary')),
-        table(['Server', 'Mode', 'Cert', 'Key', 'Fullchain', 'Combined', ''], rows, 'Not assigned to any server.'),
+        table(['Server', 'Mode', 'Cert', 'Key', 'Fullchain', 'Combined', ''], rows, 'Not assigned to any server.', {
+          onRowClick: (i) => openEditor(assigned[i]),
+        }),
         editorHost);
     }
 
@@ -2878,29 +3132,29 @@
         {value: 'critical', label: 'critical'},
       ],
     });
-    const serverSel = liveSearch({
-      allowEmpty: true, emptyLabel: 'all servers', value: state.server_id, placeholder: 'Server…',
-      items: srv.list.map((s) => ({value: s.id, label: serverLabel(s)})),
+    const serverSel = searchableSelect({
+      options: [{value: '', label: 'all servers'}].concat(srv.list.map((s) => ({value: s.id, label: serverLabel(s)}))),
+      value: state.server_id || '', placeholder: 'Server…',
     });
-    const domainSel = liveSearch({
-      allowEmpty: true, emptyLabel: 'all domains', value: state.domain_id, placeholder: 'Domain…',
-      items: (domains || []).map((d) => ({value: d.id, label: d.fqdn})),
+    const domainSel = searchableSelect({
+      options: [{value: '', label: 'all domains'}].concat((domains || []).map((d) => ({value: d.id, label: d.fqdn}))),
+      value: state.domain_id || '', placeholder: 'Domain…',
     });
     const unres = h('input', {type: 'checkbox', checked: state.unresolved});
     const applyFilters = () => {
       state.type = typeSel.value();
       state.severity = severitySel.value();
       state.unresolved = unres.checked;
-      state.server_id = serverSel.value();
-      state.domain_id = domainSel.value();
+      state.server_id = serverSel.value;
+      state.domain_id = domainSel.value;
       state.offset = 0;
       refresh();
     };
     const filterBar = h('div', {class: 'toolbar'},
       h('label', {class: 'inline'}, 'Type ', typeSel.node),
       h('label', {class: 'inline'}, 'Severity ', severitySel.node),
-      h('label', {class: 'inline'}, 'Server ', serverSel.node),
-      h('label', {class: 'inline'}, 'Domain ', domainSel.node),
+      h('label', {class: 'inline'}, 'Server ', serverSel),
+      h('label', {class: 'inline'}, 'Domain ', domainSel),
       h('label', {class: 'check'}, unres, 'open only'),
       button('Filter', applyFilters, 'primary'),
       button('Refresh', () => refresh()));
@@ -3157,8 +3411,14 @@
     const mtlsOpts = [['', '— none —']].concat((mtlsClients || []).map((m) => [m.id, m.display_name || m.name]));
     let endpointsCache = [];
 
-    const filterServer = select('filter_server', [['', 'all servers']].concat(serverOpts), '');
-    const filterDomain = select('filter_domain', [['', 'all domains']].concat(domainOpts), '');
+    const filterServer = searchableSelect({
+      options: [{value: '', label: 'all servers'}].concat(srv.list.map((s) => ({value: s.id, label: serverLabel(s)}))),
+      value: '', placeholder: 'Server…',
+    });
+    const filterDomain = searchableSelect({
+      options: [{value: '', label: 'all domains'}].concat((domains || []).map((d) => ({value: d.id, label: d.fqdn}))),
+      value: '', placeholder: 'Domain…',
+    });
     const search = liveSearch({
       freeText: true, placeholder: 'Search URL, server…',
       onChange() { state.offset = 0; refresh(false); },
@@ -3187,13 +3447,22 @@
     [filterServer, filterDomain].forEach((x) => x.addEventListener('change', () => { state.offset = 0; refresh(false); }));
 
     function makeEndpointRow(prefill) {
-      const sSel = select('server_id', [['', '— select —']].concat(serverOpts), (prefill && prefill.server_id) || '');
-      const dSel = select('domain_id', [['', '— select —']].concat(domainOpts), (prefill && prefill.domain_id) || '');
+      const sSel = searchableSelect({
+        options: [{value: '', label: '— select —'}].concat(srv.list.map((s) => ({value: s.id, label: serverLabel(s)}))),
+        value: (prefill && prefill.server_id) || '', placeholder: 'Search servers…',
+      });
+      const dSel = searchableSelect({
+        options: [{value: '', label: '— select —'}].concat((domains || []).map((d) => ({value: d.id, label: d.fqdn}))),
+        value: (prefill && prefill.domain_id) || '', placeholder: 'Search domains…',
+      });
       const host = input('host', (prefill && prefill.host) || '', {required: true, placeholder: 'www or www.example.com'});
       const port = input('port', String((prefill && prefill.port) || 443), {type: 'number', min: 1, max: 65535, required: true});
       const interval = input('check_interval', (prefill && prefill.check_interval) || '', {placeholder: 'default (global)'});
       const dial = input('dial_addr', (prefill && prefill.dial_addr) || '', {placeholder: 'agent last IP (default)'});
-      const clientSel = select('client_cert_id', mtlsOpts, (prefill && prefill.client_cert_id) || '');
+      const clientSel = searchableSelect({
+        options: [{value: '', label: '— none —'}].concat((mtlsClients || []).map((m) => ({value: m.id, label: m.display_name || m.name}))),
+        value: (prefill && prefill.client_cert_id) || '', placeholder: 'Client cert…',
+      });
       const addBtn = h('button', {type: 'button', class: 'primary'}, 'Add endpoint');
       const dnsBtn = h('button', {type: 'button'}, 'DNS check');
       const row = h('div', {class: 'endpoint-add-row'},
@@ -3502,6 +3771,7 @@
             state.offset = 0;
             refresh(false);
           },
+          onRowClick: (i) => openEdit(page[i]),
         });
       });
     }
@@ -3511,7 +3781,10 @@
       const port = input('port', String(ep.port || 443), {type: 'number', min: 1, max: 65535});
       const interval = input('check_interval', ep.check_interval || '', {placeholder: 'default (global)'});
       const dial = input('dial_addr', ep.dial_addr || '', {placeholder: 'agent last IP (default)'});
-      const clientSel = select('client_cert_id', mtlsOpts, ep.client_cert_id || '');
+      const clientSel = searchableSelect({
+        options: mtlsOpts.map((o) => Array.isArray(o) ? {value: o[0], label: o[1]} : o),
+        value: ep.client_cert_id || '', placeholder: 'Client cert…',
+      });
       const enabled = h('input', {type: 'checkbox', checked: !!ep.enabled});
       const form = h('form', null,
         h('div', {class: 'row'},
@@ -3838,24 +4111,27 @@
     const tz = timezonePicker(acc.timezone || 'UTC');
     const from = h('input', {value: acc.window_from || '00:00'});
     const to = h('input', {value: acc.window_to || '24:00'});
-    const daySel = new Set(acc.window_days || []);
-    const dayBoxes = DAYS.map(([n, lab]) => [n, h('input', {type: 'checkbox', checked: daySel.has(n)}), lab]);
-
-    const typeSet = new Set(acc.event_types || []);
+    const dayPicker = searchableMultiSelect({
+      options: DAYS.map(([n, lab]) => ({id: String(n), label: lab})),
+      selectedIds: (acc.window_days || []).map(String),
+      label: 'Working days',
+    });
     const allTypes = (typesMeta && typesMeta.types) || [];
-    const typeBoxes = allTypes.map((t) => [t, h('input', {type: 'checkbox', checked: typeSet.has(t)})]);
-
+    const typePicker = searchableMultiSelect({
+      options: allTypes.map((t) => ({id: t, label: t})),
+      selectedIds: acc.event_types || [],
+      label: 'Event types',
+    });
     const scopeSel = new Set((acc.scopes || []).map((s) => s.kind + ':' + s.target_id));
-    function scopeBox(kind, id, label) {
-      const key = kind + ':' + id;
-      const c = h('input', {type: 'checkbox', checked: scopeSel.has(key)});
-      return {kind, id, c, el: h('label', {class: 'check'}, c, label)};
-    }
-    const domainScopes = (domains || []).map((d) => scopeBox('domain', d.id, d.fqdn));
-    const groupScopes = (groups || []).map((g) => scopeBox('group', g.id, g.name));
-    const serverScopes = (servers || []).map((s) => scopeBox('server', s.id, s.display_name || s.id));
-    const managedScopes = (managedCerts || []).map((m) =>
-      scopeBox('managed_cert', m.id, (m.display_name || m.name) + ' (' + m.kind + ')'));
+    const selectedOf = (kind, items) => items.filter((it) => scopeSel.has(kind + ':' + it.id)).map((it) => it.id);
+    const domainItems = (domains || []).map((d) => ({id: d.id, label: d.fqdn}));
+    const groupItems = (groups || []).map((g) => ({id: g.id, label: g.name}));
+    const serverItems = (servers || []).map((s) => ({id: s.id, label: s.display_name || s.id}));
+    const managedItems = (managedCerts || []).map((m) => ({id: m.id, label: (m.display_name || m.name) + ' (' + m.kind + ')'}));
+    const domainScopes = searchableMultiSelect({options: domainItems, selectedIds: selectedOf('domain', domainItems), label: 'Domains'});
+    const groupScopes = searchableMultiSelect({options: groupItems, selectedIds: selectedOf('group', groupItems), label: 'Groups'});
+    const serverScopes = searchableMultiSelect({options: serverItems, selectedIds: selectedOf('server', serverItems), label: 'Servers'});
+    const managedScopes = searchableMultiSelect({options: managedItems, selectedIds: selectedOf('managed_cert', managedItems), label: 'Managed certificates'});
 
     const destBox = h('div', null);
 
@@ -3958,16 +4234,16 @@
         enabled: enabled.checked,
         allow_all: allowAll.checked,
         include_managed: includeManaged.checked,
-        event_types: typeBoxes.filter(([, c]) => c.checked).map(([t]) => t),
+        event_types: typePicker.values(),
         timezone: tz.value(),
-        window_days: dayBoxes.filter(([, c]) => c.checked).map(([n]) => n),
+        window_days: dayPicker.values().map(Number),
         window_from: from.value.trim() || '00:00',
         window_to: to.value.trim() || '24:00',
         scopes: []
-          .concat(domainScopes.filter((s) => s.c.checked).map((s) => ({kind: s.kind, target_id: s.id})))
-          .concat(groupScopes.filter((s) => s.c.checked).map((s) => ({kind: s.kind, target_id: s.id})))
-          .concat(serverScopes.filter((s) => s.c.checked).map((s) => ({kind: s.kind, target_id: s.id})))
-          .concat(managedScopes.filter((s) => s.c.checked).map((s) => ({kind: s.kind, target_id: s.id}))),
+          .concat(domainScopes.values().map((id) => ({kind: 'domain', target_id: id})))
+          .concat(groupScopes.values().map((id) => ({kind: 'group', target_id: id})))
+          .concat(serverScopes.values().map((id) => ({kind: 'server', target_id: id})))
+          .concat(managedScopes.values().map((id) => ({kind: 'managed_cert', target_id: id}))),
       };
       if (isNew) {
         let created = null;
@@ -3994,22 +4270,15 @@
           h('p', {class: 'help'},
             'Managed cert events need this flag. With Allow all: every managed cert. Otherwise: explicit managed-cert scopes, or domain/group scopes that cover a linked domain.'),
           field('Timezone', tz.node),
-          h('div', null, h('strong', null, 'Working days'),
-            h('div', null, dayBoxes.map(([, c, lab]) => h('label', {class: 'check'}, c, lab)))),
+          h('div', null, h('strong', null, 'Working days'), dayPicker.node),
           h('div', {class: 'row'}, field('From', from), field('To', to)),
-          h('div', null,
-            h('div', {class: 'row', style: 'align-items:center;gap:8px'},
-              h('strong', null, 'Event types'),
-              button('Select all', () => { typeBoxes.forEach(([, c]) => { c.checked = true; }); }),
-              button('Deselect all', () => { typeBoxes.forEach(([, c]) => { c.checked = false; }); })),
-            h('div', {class: 'checks'}, typeBoxes.map(([t, c]) => h('label', {class: 'check'}, c, code(t))))),
+          h('div', null, h('strong', null, 'Event types'), typePicker.node),
           h('div', null, h('strong', null, 'Scopes'),
             h('p', {class: 'muted small'}, 'Ignored when Allow all is on (except managed still needs Include managed).'),
-            h('h3', null, 'Domains'), h('div', null, domainScopes.map((s) => s.el)),
-            h('h3', null, 'Groups'), h('div', null, groupScopes.map((s) => s.el)),
-            h('h3', null, 'Servers'), h('div', null, serverScopes.map((s) => s.el)),
-            h('h3', null, 'Managed certificates'), h('div', null,
-              managedScopes.length ? managedScopes.map((s) => s.el) : muted('No managed certificates.'))),
+            h('h3', null, 'Domains'), domainScopes.node,
+            h('h3', null, 'Groups'), groupScopes.node,
+            h('h3', null, 'Servers'), serverScopes.node,
+            h('h3', null, 'Managed certificates'), managedItems.length ? managedScopes.node : muted('No managed certificates.')),
           btns(button('Save', save, 'primary'),
             isNew ? null : button('Delete', async (b) => {
               if (!confirm('Delete this account?')) return;

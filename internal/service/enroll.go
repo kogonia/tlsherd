@@ -351,15 +351,18 @@ func (s *Services) touchAgent(ctx context.Context, id *identity) (*domain.Server
 	}
 	wasOffline := srv.AgentStatus == domain.ServerOffline
 	if wasOffline || srv.LastSeenAt == nil || now.Sub(*srv.LastSeenAt) > time.Minute {
-		upd := *srv
-		upd.LastSeenAt = &now
+		status := ""
 		if wasOffline {
-			upd.AgentStatus = domain.ServerActive
+			status = domain.ServerActive
 		}
-		if err := s.Store.UpdateServer(ctx, &upd); err != nil {
+		if err := s.Store.TouchServerLiveness(ctx, srv.ID, now, status); err != nil {
 			return nil, fmt.Errorf("touch server: %w", err)
 		}
-		srv = &upd
+		fresh, err := s.Store.GetServer(ctx, srv.ID)
+		if err != nil {
+			return nil, err
+		}
+		srv = fresh
 	}
 	if wasOffline {
 		if err := s.resolve(ctx, s.Store, DedupKey(EvAgentOffline, srv.ID.String()), "agent"); err != nil {
@@ -425,7 +428,6 @@ func (s *Services) Enroll(ctx context.Context, ip netip.Addr, in EnrollInput) (*
 	}
 }
 
-
 // autoAcceptIPChange updates the existing server to the new IP and returns an
 // accepted enroll result when general settings allow IP changes.
 func (s *Services) autoAcceptIPChange(ctx context.Context, id *identity, ip netip.Addr, name *string, retry time.Duration, in EnrollInput) (*EnrollResult, error) {
@@ -486,7 +488,7 @@ func pendingResult(e *domain.AgentEnrollment, retry time.Duration) *EnrollResult
 func (s *Services) acceptedResult(ctx context.Context, srv *domain.Server, retry time.Duration, in EnrollInput) (*EnrollResult, error) {
 	if ver := normalizeAgentVersion(in.AgentVersion); ver != "" && ver != srv.AgentVersion {
 		srv.AgentVersion = ver
-		if err := s.Store.UpdateServer(ctx, srv); err != nil {
+		if err := s.Store.UpdateServerAgentVersion(ctx, srv.ID, ver); err != nil {
 			return nil, fmt.Errorf("enroll: update version: %w", err)
 		}
 	}

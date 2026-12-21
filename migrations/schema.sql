@@ -63,6 +63,7 @@ CREATE TABLE group_permissions (
 CREATE TABLE certificates (
     id                  uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     fingerprint_sha256  text NOT NULL UNIQUE,
+    leaf_sha256         text NOT NULL DEFAULT '',
     subject_cn          text NOT NULL DEFAULT '',
     sans                jsonb NOT NULL DEFAULT '[]',
     issuer_cn           text NOT NULL DEFAULT '',
@@ -79,6 +80,7 @@ CREATE TABLE certificates (
 );
 
 CREATE INDEX certificates_not_after_idx ON certificates(not_after);
+CREATE INDEX certificates_leaf_sha256_idx ON certificates(leaf_sha256);
 
 CREATE TABLE domain_certificates (
     id                  uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -87,6 +89,7 @@ CREATE TABLE domain_certificates (
     version             int NOT NULL,
     is_current          boolean NOT NULL DEFAULT false,
     deploy_asap         boolean NOT NULL DEFAULT false,
+    resubmit_generation int NOT NULL DEFAULT 0,
     activated_at        timestamptz NOT NULL DEFAULT now(),
     deactivated_at      timestamptz,
     activated_by        uuid REFERENCES users(id) ON DELETE SET NULL,
@@ -212,6 +215,7 @@ CREATE TABLE managed_certificate_versions (
     version             int NOT NULL,
     is_current          boolean NOT NULL DEFAULT false,
     deploy_asap         boolean NOT NULL DEFAULT false,
+    resubmit_generation int NOT NULL DEFAULT 0,
     activated_at        timestamptz NOT NULL DEFAULT now(),
     deactivated_at      timestamptz,
     activated_by        uuid REFERENCES users(id) ON DELETE SET NULL,

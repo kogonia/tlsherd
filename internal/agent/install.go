@@ -491,3 +491,25 @@ func installedFingerprint(l layout, certName string) string {
 	}
 	return ""
 }
+
+// installedIdentity returns the installed leaf hash and bundle hash (empty when missing).
+func installedIdentity(l layout, certName, chainName string) (leafFP, bundleFP string) {
+	c := readInstalledCert(l, certName)
+	if c == nil {
+		return "", ""
+	}
+	leafFP = certutil.Fingerprint(c.Raw)
+	certPEM, err := os.ReadFile(filepath.Join(l.current, certName))
+	if err != nil {
+		return leafFP, ""
+	}
+	chainPEM, _ := os.ReadFile(filepath.Join(l.current, chainName))
+	return leafFP, certutil.BundleFingerprint(certPEM, chainPEM)
+}
+
+func fingerprintMatches(assigned, leafFP, bundleFP string) bool {
+	if assigned == "" {
+		return false
+	}
+	return assigned == leafFP || assigned == bundleFP
+}

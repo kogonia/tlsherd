@@ -20,12 +20,15 @@ type Config struct {
 	StageOutsideWindow bool              `json:"stage_outside_window"`
 	// StrictCertCheck refuses to install/activate expired, not-yet-valid, or
 	// critically broken certificates (key mismatch already hard-fails parse).
-	StrictCertCheck bool      `json:"strict_cert_check"`
-	Install         Install   `json:"install"`
-	Verify          Verify    `json:"verify"`
-	Restart         Restart   `json:"restart"`
-	PostCheck       PostCheck `json:"post_check"`
-	Backups         Backups   `json:"backups"`
+	StrictCertCheck bool    `json:"strict_cert_check"`
+	Install         Install `json:"install"`
+	Verify          Verify  `json:"verify"`
+	Restart         Restart `json:"restart"`
+	// ApplyTimeoutOffset is added to verify timeout + restart timeout to form the
+	// whole apply-job deadline (download, backup, install, verify, restart, post-check).
+	ApplyTimeoutOffset Duration  `json:"apply_timeout_offset"`
+	PostCheck          PostCheck `json:"post_check"`
+	Backups            Backups   `json:"backups"`
 }
 
 type MaintenanceWindow struct {
@@ -59,7 +62,14 @@ type Restart struct {
 	Name       string   `json:"name"`
 	ReloadOnly bool     `json:"reload_only"`
 	Command    []string `json:"command"`
+	Timeout    Duration `json:"timeout"`
 }
+
+const (
+	DefaultVerifyTimeout      = 30 * time.Second
+	DefaultRestartTimeout     = 60 * time.Second
+	DefaultApplyTimeoutOffset = 2 * time.Minute
+)
 
 type PostCheck struct {
 	Enabled bool   `json:"enabled"`
@@ -123,13 +133,15 @@ func Default() Config {
 			CertMode:      "0644",
 		},
 		Verify: Verify{
-			Timeout: Duration(30 * time.Second),
+			Timeout: Duration(DefaultVerifyTimeout),
 		},
 		Restart: Restart{
-			Type: "systemd",
+			Type:    "systemd",
+			Timeout: Duration(DefaultRestartTimeout),
 		},
-		PostCheck: PostCheck{},
-		Backups:   Backups{Keep: 5},
+		ApplyTimeoutOffset: Duration(DefaultApplyTimeoutOffset),
+		PostCheck:          PostCheck{},
+		Backups:            Backups{Keep: 5},
 	}
 }
 
@@ -166,8 +178,17 @@ func Merge(base, override Config) Config {
 			out.Verify.Timeout = base.Verify.Timeout
 		}
 	}
-	if override.Restart.Type != "" || override.Restart.Name != "" || len(override.Restart.Command) > 0 {
+	if override.Restart.Type != "" || override.Restart.Name != "" || len(override.Restart.Command) > 0 || override.Restart.Timeout != 0 {
 		out.Restart = override.Restart
+		if out.Restart.Type == "" {
+			out.Restart.Type = base.Restart.Type
+		}
+		if out.Restart.Timeout == 0 {
+			out.Restart.Timeout = base.Restart.Timeout
+		}
+	}
+	if override.ApplyTimeoutOffset != 0 {
+		out.ApplyTimeoutOffset = override.ApplyTimeoutOffset
 	}
 	if override.PostCheck.Addr != "" || override.PostCheck.Enabled {
 		out.PostCheck = override.PostCheck
@@ -203,6 +224,15 @@ func Validate(c Config) error {
 	}
 	if c.Restart.Type == "exec" && len(c.Restart.Command) == 0 {
 		return fmt.Errorf("restart.command required for exec")
+	}
+	if c.Verify.Timeout.Std() < 0 {
+		return fmt.Errorf("verify.timeout must be positive")
+	}
+	if c.Restart.Timeout.Std() < 0 {
+		return fmt.Errorf("restart.timeout must be positive")
+	}
+	if c.ApplyTimeoutOffset.Std() < 0 {
+		return fmt.Errorf("apply_timeout_offset must be positive")
 	}
 	for _, d := range c.MaintenanceWindow.Days {
 		if d < 1 || d > 7 {
@@ -254,6 +284,15 @@ func Parse(b []byte) (Config, error) {
 				}
 			}
 		}
+	}
+	if merged.Verify.Timeout == 0 {
+		merged.Verify.Timeout = Duration(DefaultVerifyTimeout)
+	}
+	if merged.Restart.Timeout == 0 {
+		merged.Restart.Timeout = Duration(DefaultRestartTimeout)
+	}
+	if merged.ApplyTimeoutOffset == 0 {
+		merged.ApplyTimeoutOffset = Duration(DefaultApplyTimeoutOffset)
 	}
 	if err := Validate(merged); err != nil {
 		return Config{}, err

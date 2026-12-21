@@ -24,6 +24,7 @@ type Parsed struct {
 	Chain        []*x509.Certificate
 	PrivateKey   crypto.PrivateKey
 	Fingerprint  string
+	LeafSHA256   string
 	SANs         []string
 	SubjectCN    string
 	IssuerCN     string
@@ -65,7 +66,7 @@ func ParseBundle(certPEM, keyPEM, chainPEM []byte, now time.Time) (*Parsed, erro
 	}
 	expired := leaf.NotAfter.Before(now)
 	notYet := leaf.NotBefore.After(now.Add(24 * time.Hour))
-	fp := Fingerprint(leaf.Raw)
+	leafFP := Fingerprint(leaf.Raw)
 	sans := collectSANs(leaf)
 	algo, bits := keyInfo(key)
 	warn := ""
@@ -78,7 +79,8 @@ func ParseBundle(certPEM, keyPEM, chainPEM []byte, now time.Time) (*Parsed, erro
 		Leaf:         leaf,
 		Chain:        chain,
 		PrivateKey:   key,
-		Fingerprint:  fp,
+		Fingerprint:  BundleFingerprint(encodeCertPEM(leaf), encodeCertsPEM(chain)),
+		LeafSHA256:   leafFP,
 		SANs:         sans,
 		SubjectCN:    leaf.Subject.CommonName,
 		IssuerCN:     leaf.Issuer.CommonName,
@@ -119,6 +121,23 @@ func Fingerprint(der []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// BundleFingerprint is SHA-256 of the canonical leaf PEM followed by the chain PEM.
+// New uploads use this as the system fingerprint so a chain-only change yields a new id.
+func BundleFingerprint(certPEM, chainPEM []byte) string {
+	h := sha256.New()
+	_, _ = h.Write(certPEM)
+	_, _ = h.Write(chainPEM)
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// MatchesFingerprint reports whether assigned is the bundle id or the legacy leaf id.
+func (p *Parsed) MatchesFingerprint(assigned string) bool {
+	if p == nil || assigned == "" {
+		return false
+	}
+	return assigned == p.Fingerprint || assigned == p.LeafSHA256
+}
+
 // PublicKeyFingerprint returns SHA-256 of the leaf SubjectPublicKeyInfo DER.
 func PublicKeyFingerprint(cert *x509.Certificate) (string, error) {
 	if cert == nil {
@@ -149,7 +168,7 @@ func ParseCertOnly(certPEM, chainPEM []byte, now time.Time) (*Parsed, error) {
 	}
 	expired := leaf.NotAfter.Before(now)
 	notYet := leaf.NotBefore.After(now.Add(24 * time.Hour))
-	fp := Fingerprint(leaf.Raw)
+	leafFP := Fingerprint(leaf.Raw)
 	sans := collectSANs(leaf)
 	algo, bits := pubKeyInfo(leaf.PublicKey)
 	warn := ""
@@ -159,7 +178,8 @@ func ParseCertOnly(certPEM, chainPEM []byte, now time.Time) (*Parsed, error) {
 		warn = "chain issuer mismatch: " + err.Error()
 	}
 	return &Parsed{
-		Leaf: leaf, Chain: chain, Fingerprint: fp, SANs: sans,
+		Leaf: leaf, Chain: chain, Fingerprint: BundleFingerprint(encodeCertPEM(leaf), encodeCertsPEM(chain)),
+		LeafSHA256: leafFP, SANs: sans,
 		SubjectCN: leaf.Subject.CommonName, IssuerCN: leaf.Issuer.CommonName,
 		Serial: leaf.SerialNumber.Text(16), NotBefore: leaf.NotBefore.UTC(), NotAfter: leaf.NotAfter.UTC(),
 		KeyAlgo: algo, KeyBits: bits, CertPEM: encodeCertPEM(leaf), ChainPEM: encodeCertsPEM(chain),

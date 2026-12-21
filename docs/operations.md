@@ -75,7 +75,8 @@ host is gone. Rotate the certificates that host could read.
 | First admin password | Server logs (WARN) → Account page |
 | Accept agent | **Enrollments** |
 | Domain without group | **Domains** (groups optional; assign later) |
-| Upload domain cert | Domain page; cert file may be leaf-only or fullchain |
+| Upload domain cert | Domain page; cert file may be leaf-only or fullchain. Same leaf with a new chain is a new version. **Resubmit** reinstalls the current bytes. |
+| Fingerprint / leaf SHA-256 | Fingerprint is the bundle id for new uploads; leaf SHA-256 matches `openssl x509 -fingerprint -sha256` |
 | CA / partner client pin / our mTLS client | **Managed certs** (kinds: `ca`, `allowed_client`, `mtls_client`) |
 | Link CA to domain(s) (one CA per domain; leaf must match) | Managed cert → Linked domains; link/upload confirms `ca_mismatch` |
 | Notify on managed cert expiry | Notification account → Include managed + allow all / managed_cert scope / domain·group of a linked domain |

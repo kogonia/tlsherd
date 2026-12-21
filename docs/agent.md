@@ -93,12 +93,11 @@ local config → Save for agent pull** queues an update on the server; the agent
 the new document, then reloads in-process. The server never opens a connection to
 the agent.
 
-Updates are optimistic: the pending edit stores the last **reported** hash as
-`base_hash`. The agent applies only when its on-disk hash still matches. If the
-host file changed in the meantime (or never matched what the server last saw),
-the agent logs `local config update conflict` and the UI shows a conflict
-banner — **re-save** after reviewing the form so the pending edit rebases onto
-the current reported hash, then restart the agent (or wait for the next poll).
+The pending edit stores the last **reported** hash as `base_hash`. If the host
+file no longer matches that base, the agent logs a conflict and still writes the
+server document (server wins), then immediately polls again so the server can
+acknowledge the new hash in the same restart. The UI may briefly show a conflict
+banner; the applied file on disk is the pending document.
 
 If the active file is missing/corrupt, the agent loads `.prev` (WARN) or empty
 `custom` defaults.
@@ -144,7 +143,7 @@ prefixes `docker exec <name>` at runtime.
 | Field | Meaning |
 | --- | --- |
 | `command` | Argv list (**no shell**). Empty = skip |
-| `timeout` | Time duration, e.g. `"30s"` |
+| `timeout` | Time duration, e.g. `"30s"`. Independently configurable from restart. |
 
 On failure the agent **restores the previous files** and does **not** restart.
 
@@ -156,6 +155,10 @@ On failure the agent **restores the previous files** and does **not** restart.
 | `name` | systemd unit or Docker container name |
 | `reload_only` | Prefer reload over full restart when supported |
 | `command` | Argv for `type=exec`, or docker reload payload (`docker exec <name> …`) |
+| `timeout` | Time duration for the reload/restart command, e.g. `"60s"` |
+
+The whole apply job (download, backup, install, verify, restart, post-check) uses
+deadline `verify.timeout + restart.timeout + apply_timeout_offset` (offset default `"2m"`).
 
 | `type` | What the agent runs |
 | --- | --- |
@@ -201,6 +204,15 @@ If the assigned fingerprint is already installed but extra publish paths are
 missing or stale (for example after adding `fullchain_path` / `combined_path` /
 `key_path` in local config), the agent **re-applies** on the next poll so those
 paths catch up (including verify/restart).
+
+The assignment `fingerprint_sha256` is the deployable bundle id (SHA-256 of
+canonical leaf PEM + chain PEM) for new uploads. Older rows may still carry the
+leaf-only digest. The agent treats the assignment as current when it matches
+either the installed leaf hash or the installed bundle hash, **and**
+`resubmit_generation` matches local state. A generation bump (UI **Resubmit**)
+forces a re-download and re-apply of the same bytes. `leaf_sha256` is the
+openssl-compatible leaf digest (`openssl x509 -fingerprint -sha256`) and is
+what post-check and the TLS monitor compare against the served certificate.
 
 Domain assignment paths / `restart_override` from the UI still apply as a **last
 overlay** for that domain only.
@@ -382,14 +394,15 @@ Local config does **not** own these fields:
 | `urgent_threshold` | Apply outside the window if installed cert expires sooner | `72h` |
 | `stage_outside_window` | Download/stage new certs outside the window without activating | `true` |
 | `strict_cert_check` | Refuse install/reload when cert is expired, not yet valid, or critically broken | `true` |
-| `post_check` | After restart, dial `addr` with optional `sni` and compare fingerprint | off |
+| `post_check` | After restart, dial `addr` with optional `sni` and compare the served leaf SHA-256 | off |
 | `backups.keep` | How many agent-side backup snapshots to retain | `5` |
 
 Schedule documents may still contain legacy `install` / `verify` / `restart` keys;
 when `agent.local.cfg` is configured, those local fields win at apply time.
 
-**Post-check** (schedule) is the existing “after restart, dial and compare fingerprint”
-step — distinct from a future in-process post-start command, if added later.
+**Post-check** (schedule) is the existing “after restart, dial and compare the
+served leaf SHA-256” step — distinct from a future in-process post-start command,
+if added later.
 
 When the server marks a certificate version **Deploy ASAP** (`deploy_asap`), the agent
 applies that fingerprint outside the maintenance window (same as urgent / known-version

@@ -20,8 +20,10 @@
     "command": {{ tlsherd_restart_command | to_json }},
     "name": {{ tlsherd_restart_name | to_json }},
     "reload_only": {{ tlsherd_restart_reload_only | bool | to_json }},
+    "timeout": {{ tlsherd_restart_timeout | to_json }},
     "type": {{ tlsherd_restart_type | to_json }}
   },
+  "apply_timeout_offset": {{ tlsherd_apply_timeout_offset | to_json }},
   "verify": {
     "command": {{ tlsherd_verify_command | to_json }},
     "timeout": {{ tlsherd_verify_timeout | to_json }}

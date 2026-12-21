@@ -753,6 +753,33 @@ func TestLostStateReconcilesWithInstalledFiles(t *testing.T) {
 	}
 }
 
+func TestResubmitGenerationReapplies(t *testing.T) {
+	e := newEnv(t)
+	e.seedKey()
+	fp1, _ := e.srv.addCert(t, testFQDN, inWindowTime.Add(90*24*time.Hour))
+	e.srv.assign(Assignment{FQDN: testFQDN, Fingerprint: fp1})
+	if err := e.run(false); err != nil {
+		t.Fatal(err)
+	}
+	calls := len(e.runner.Calls())
+	if err := e.run(false); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.runner.Calls()) != calls {
+		t.Fatal("unchanged assignment must not re-apply")
+	}
+	e.srv.assign(Assignment{FQDN: testFQDN, Fingerprint: fp1, ResubmitGeneration: 1})
+	if err := e.run(false); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.runner.Calls()) <= calls {
+		t.Fatal("resubmit generation bump must re-apply")
+	}
+	if e.loadState().Domains[testFQDN].ResubmitGeneration != 1 {
+		t.Fatalf("stored generation = %d", e.loadState().Domains[testFQDN].ResubmitGeneration)
+	}
+}
+
 func TestBackoffBounds(t *testing.T) {
 	for n := 1; n < 20; n++ {
 		d := backoff(n)

@@ -104,6 +104,7 @@ type Domain struct {
 type Certificate struct {
 	ID                uuid.UUID  `json:"id"`
 	FingerprintSHA256 string     `json:"fingerprint_sha256"`
+	LeafSHA256        string     `json:"leaf_sha256,omitempty"`
 	SubjectCN         string     `json:"subject_cn"`
 	SANs              []string   `json:"sans"`
 	IssuerCN          string     `json:"issuer_cn"`
@@ -131,16 +132,17 @@ func (c *Certificate) SetPresenceFlags() {
 }
 
 type DomainCertificate struct {
-	ID            uuid.UUID  `json:"id"`
-	DomainID      uuid.UUID  `json:"domain_id"`
-	CertificateID uuid.UUID  `json:"certificate_id"`
-	Version       int        `json:"version"`
-	IsCurrent     bool       `json:"is_current"`
-	DeployASAP    bool       `json:"deploy_asap"`
-	ActivatedAt   time.Time  `json:"activated_at"`
-	DeactivatedAt *time.Time `json:"deactivated_at"`
-	ActivatedBy   *uuid.UUID `json:"activated_by"`
-	Reason        string     `json:"reason"`
+	ID                 uuid.UUID  `json:"id"`
+	DomainID           uuid.UUID  `json:"domain_id"`
+	CertificateID      uuid.UUID  `json:"certificate_id"`
+	Version            int        `json:"version"`
+	IsCurrent          bool       `json:"is_current"`
+	DeployASAP         bool       `json:"deploy_asap"`
+	ResubmitGeneration int        `json:"resubmit_generation"`
+	ActivatedAt        time.Time  `json:"activated_at"`
+	DeactivatedAt      *time.Time `json:"deactivated_at"`
+	ActivatedBy        *uuid.UUID `json:"activated_by"`
+	Reason             string     `json:"reason"`
 }
 
 type Server struct {
@@ -262,16 +264,17 @@ type ManagedCertificate struct {
 
 // ManagedCertificateVersion versions a managed certificate (mirrors DomainCertificate).
 type ManagedCertificateVersion struct {
-	ID            uuid.UUID  `json:"id"`
-	ManagedCertID uuid.UUID  `json:"managed_cert_id"`
-	CertificateID uuid.UUID  `json:"certificate_id"`
-	Version       int        `json:"version"`
-	IsCurrent     bool       `json:"is_current"`
-	DeployASAP    bool       `json:"deploy_asap"`
-	ActivatedAt   time.Time  `json:"activated_at"`
-	DeactivatedAt *time.Time `json:"deactivated_at,omitempty"`
-	ActivatedBy   *uuid.UUID `json:"activated_by,omitempty"`
-	Reason        string     `json:"reason"`
+	ID                 uuid.UUID  `json:"id"`
+	ManagedCertID      uuid.UUID  `json:"managed_cert_id"`
+	CertificateID      uuid.UUID  `json:"certificate_id"`
+	Version            int        `json:"version"`
+	IsCurrent          bool       `json:"is_current"`
+	DeployASAP         bool       `json:"deploy_asap"`
+	ResubmitGeneration int        `json:"resubmit_generation"`
+	ActivatedAt        time.Time  `json:"activated_at"`
+	DeactivatedAt      *time.Time `json:"deactivated_at,omitempty"`
+	ActivatedBy        *uuid.UUID `json:"activated_by,omitempty"`
+	Reason             string     `json:"reason"`
 }
 
 // ManagedCertServer assigns an mtls_client managed cert to a server for agent install.

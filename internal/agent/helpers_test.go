@@ -85,6 +85,8 @@ type fakeServer struct {
 	results       []ApplyResult
 	certReqs      []certReq
 	polls         int
+	localUpdate   *LocalConfigUpdate
+	localHashes   []string
 }
 
 func newFakeServer(t *testing.T) *fakeServer {
@@ -117,7 +119,16 @@ func newFakeServer(t *testing.T) *fakeServer {
 		var req PollRequest
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		s.polls++
+		s.localHashes = append(s.localHashes, req.LocalConfigHash)
 		resp := PollResponse{ConfigVersion: s.configVersion, Config: s.config, Domains: s.assigned}
+		if s.localUpdate != nil {
+			want, _ := agentcfg.HashLocal(s.localUpdate.Config)
+			if req.LocalConfigHash != want {
+				resp.LocalConfigUpdate = s.localUpdate
+			} else {
+				s.localUpdate = nil
+			}
+		}
 		_ = json.NewEncoder(w).Encode(resp)
 	})
 	mux.HandleFunc("GET /api/v1/agent/certs/{fp}", func(w http.ResponseWriter, r *http.Request) {
@@ -248,7 +259,8 @@ func testConfig() agentcfg.Config {
 	cfg.MaintenanceWindow.To = "04:00"
 	cfg.Verify.Command = []string{"nginx", "-t"}
 	cfg.Verify.Timeout = agentcfg.Duration(5 * time.Second)
-	cfg.Restart = agentcfg.Restart{Type: "systemd", Name: "nginx"}
+	cfg.Restart = agentcfg.Restart{Type: "systemd", Name: "nginx", Timeout: agentcfg.Duration(agentcfg.DefaultRestartTimeout)}
+	cfg.ApplyTimeoutOffset = agentcfg.Duration(agentcfg.DefaultApplyTimeoutOffset)
 	return cfg
 }
 

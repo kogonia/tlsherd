@@ -76,6 +76,7 @@ type Store interface {
 	CertificateReferenced(ctx context.Context, id uuid.UUID) (bool, error)
 	MaxDomainCertVersion(ctx context.Context, domainID uuid.UUID) (int, error)
 	SetDomainCertificateDeployASAP(ctx context.Context, domainID uuid.UUID, deployASAP bool) error
+	BumpDomainCertificateResubmit(ctx context.Context, domainID uuid.UUID) error
 	CountDomainServersWithSuccessfulApply(ctx context.Context, domainID uuid.UUID, fingerprint string, since time.Time) (int, error)
 
 	// Managed certificates (CA, allowed_client, mtls_client)
@@ -97,6 +98,7 @@ type Store interface {
 	GetCurrentManagedCertificateVersion(ctx context.Context, managedCertID uuid.UUID) (*domain.ManagedCertificateVersion, error)
 	MaxManagedCertVersion(ctx context.Context, managedCertID uuid.UUID) (int, error)
 	SetManagedCertificateDeployASAP(ctx context.Context, managedCertID uuid.UUID, deployASAP bool) error
+	BumpManagedCertificateResubmit(ctx context.Context, managedCertID uuid.UUID) error
 	CountManagedServersWithSuccessfulApply(ctx context.Context, managedCertID uuid.UUID, fingerprint string, since time.Time) (int, error)
 
 	UpsertManagedCertServer(ctx context.Context, ms *domain.ManagedCertServer) error
@@ -110,6 +112,18 @@ type Store interface {
 	GetServer(ctx context.Context, id uuid.UUID) (*domain.Server, error)
 	ListServers(ctx context.Context) ([]domain.Server, error)
 	UpdateServer(ctx context.Context, s *domain.Server) error
+	// TouchServerLiveness updates last_seen_at and, when status is non-empty, agent_status.
+	// Other columns are left unchanged so a concurrent pending local-config push is not overwritten.
+	TouchServerLiveness(ctx context.Context, id uuid.UUID, lastSeenAt time.Time, status string) error
+	UpdateServerAgentVersion(ctx context.Context, id uuid.UUID, version string) error
+	UpdateServerStatus(ctx context.Context, id uuid.UUID, status string) error
+	UpdateServerConfigVersion(ctx context.Context, id uuid.UUID, version int64, usesCustom bool) error
+	// UpdateServerLocalConfigReport stores the agent-reported local config without touching pending fields.
+	UpdateServerLocalConfigReport(ctx context.Context, id uuid.UUID, raw []byte, hash string, updatedAt time.Time, conflict bool) error
+	// UpdateServerPendingLocalConfig queues an admin local-config push. Revision is incremented in the store.
+	UpdateServerPendingLocalConfig(ctx context.Context, id uuid.UUID, raw []byte, baseHash string) (revision int64, err error)
+	// ClearPendingLocalConfig clears the pending push when revision still matches. Zero rows is not an error.
+	ClearPendingLocalConfig(ctx context.Context, id uuid.UUID, revision int64) error
 	DeleteServer(ctx context.Context, id uuid.UUID) error
 	GetServerByIP(ctx context.Context, ip netip.Addr) (*domain.Server, error)
 

@@ -377,3 +377,16 @@ func (h *Handler) setDomainDeployASAP(w http.ResponseWriter, r *http.Request, u 
 	}
 	writeJSON(w, http.StatusOK, out)
 }
+
+func (h *Handler) resubmitDomainCert(w http.ResponseWriter, r *http.Request, u *domain.User) {
+	id, ok := h.pathUUID(w, r, "id")
+	if !ok {
+		return
+	}
+	out, err := h.svc.ResubmitDomainCertificate(r.Context(), u, id)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}

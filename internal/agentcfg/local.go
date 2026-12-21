@@ -30,16 +30,17 @@ const (
 // service = web software (nginx/…); restart.type = start method
 // (systemd/docker/exec). Catalog presets compose verify/restart from that pair.
 type LocalConfig struct {
-	Service       string  `json:"service"`
-	Verify        Verify  `json:"verify"`
-	Restart       Restart `json:"restart"`
-	Install       Install `json:"install"`
-	CertRoot      string  `json:"cert_root,omitempty"` // working cert tree root (overrides TLSHERD_CERT_ROOT)
-	CertPath      string  `json:"cert_path,omitempty"` // extra leaf publish path ({domain} ok)
-	KeyPath       string  `json:"key_path,omitempty"`
-	ChainPath     string  `json:"chain_path,omitempty"`
-	FullchainPath string  `json:"fullchain_path,omitempty"` // extra leaf+chain publish (nginx ssl_certificate)
-	CombinedPath  string  `json:"combined_path,omitempty"`  // extra leaf+chain+key publish (HAProxy crt)
+	Service            string   `json:"service"`
+	Verify             Verify   `json:"verify"`
+	Restart            Restart  `json:"restart"`
+	ApplyTimeoutOffset Duration `json:"apply_timeout_offset"`
+	Install            Install  `json:"install"`
+	CertRoot           string   `json:"cert_root,omitempty"` // working cert tree root (overrides TLSHERD_CERT_ROOT)
+	CertPath           string   `json:"cert_path,omitempty"` // extra leaf publish path ({domain} ok)
+	KeyPath            string   `json:"key_path,omitempty"`
+	ChainPath          string   `json:"chain_path,omitempty"`
+	FullchainPath      string   `json:"fullchain_path,omitempty"` // extra leaf+chain publish (nginx ssl_certificate)
+	CombinedPath       string   `json:"combined_path,omitempty"`  // extra leaf+chain+key publish (HAProxy crt)
 	// StrictCertCheck overrides server Config when non-nil.
 	StrictCertCheck *bool `json:"strict_cert_check,omitempty"`
 }
@@ -47,13 +48,13 @@ type LocalConfig struct {
 // ServiceInfo is a web-service recipe. Deploy type (restart.type) selects how
 // VerifyCommand / ReloadCommand are composed into LocalConfig fields.
 type ServiceInfo struct {
-	ID              string
-	Label           string
-	DefaultName     string   // default unit/container name
-	VerifyCommand   []string // in-process / in-container check (e.g. nginx -t)
-	ReloadCommand   []string // soft-reload argv (e.g. nginx -s reload)
-	Verify          Verify   // systemd preset (compat / API)
-	Restart         Restart  // systemd preset (compat / API)
+	ID            string
+	Label         string
+	DefaultName   string   // default unit/container name
+	VerifyCommand []string // in-process / in-container check (e.g. nginx -t)
+	ReloadCommand []string // soft-reload argv (e.g. nginx -s reload)
+	Verify        Verify   // systemd preset (compat / API)
+	Restart       Restart  // systemd preset (compat / API)
 }
 
 // Services returns the built-in web-service catalog.
@@ -126,15 +127,16 @@ func (s ServiceInfo) Preset(deploy, name string) (Verify, Restart) {
 			Name:       name,
 			ReloadOnly: len(reload) > 0,
 			Command:    reload,
+			Timeout:    Duration(DefaultRestartTimeout),
 		}
 	case DeployExec:
 		cmd := reload
 		if len(cmd) == 0 {
 			cmd = verifyBase
 		}
-		return v, Restart{Type: DeployExec, Command: cmd}
+		return v, Restart{Type: DeployExec, Command: cmd, Timeout: Duration(DefaultRestartTimeout)}
 	default: // systemd
-		return v, Restart{Type: DeploySystemd, Name: name, ReloadOnly: true}
+		return v, Restart{Type: DeploySystemd, Name: name, ReloadOnly: true, Timeout: Duration(DefaultRestartTimeout)}
 	}
 }
 
@@ -154,10 +156,11 @@ func WrapVerifyArgv(argv []string, r Restart) []string {
 func DefaultLocal() LocalConfig {
 	inst := Default().Install
 	return LocalConfig{
-		Service: ServiceCustom,
-		Verify:  Verify{Timeout: Duration(30 * time.Second)},
-		Restart: Restart{Type: DeploySystemd},
-		Install: inst,
+		Service:            ServiceCustom,
+		Verify:             Verify{Timeout: Duration(DefaultVerifyTimeout)},
+		Restart:            Restart{Type: DeploySystemd, Timeout: Duration(DefaultRestartTimeout)},
+		ApplyTimeoutOffset: Duration(DefaultApplyTimeoutOffset),
+		Install:            inst,
 	}
 }
 
@@ -238,6 +241,15 @@ func ValidateLocal(c LocalConfig) error {
 	if c.Restart.Type == "exec" && len(c.Restart.Command) == 0 {
 		return fmt.Errorf("restart.command required for exec")
 	}
+	if c.Verify.Timeout.Std() < 0 {
+		return fmt.Errorf("verify.timeout must be positive")
+	}
+	if c.Restart.Timeout.Std() < 0 {
+		return fmt.Errorf("restart.timeout must be positive")
+	}
+	if c.ApplyTimeoutOffset.Std() < 0 {
+		return fmt.Errorf("apply_timeout_offset must be positive")
+	}
 	return nil
 }
 
@@ -269,7 +281,13 @@ func ParseLocal(b []byte) (LocalConfig, error) {
 		lc.Service = ServiceCustom
 	}
 	if lc.Verify.Timeout == 0 {
-		lc.Verify.Timeout = Duration(30 * time.Second)
+		lc.Verify.Timeout = Duration(DefaultVerifyTimeout)
+	}
+	if lc.Restart.Timeout == 0 {
+		lc.Restart.Timeout = Duration(DefaultRestartTimeout)
+	}
+	if lc.ApplyTimeoutOffset == 0 {
+		lc.ApplyTimeoutOffset = Duration(DefaultApplyTimeoutOffset)
 	}
 	if lc.Install.Mode == "" {
 		base := Default().Install
@@ -300,13 +318,22 @@ func MergeLocal(base, patch LocalConfig) LocalConfig {
 			out.Verify.Timeout = base.Verify.Timeout
 		}
 	}
-	if patch.Restart.Type != "" || patch.Restart.Name != "" || len(patch.Restart.Command) > 0 || patch.Restart.ReloadOnly {
+	if patch.Restart.Type != "" || patch.Restart.Name != "" || len(patch.Restart.Command) > 0 || patch.Restart.ReloadOnly || patch.Restart.Timeout != 0 {
 		// ReloadOnly alone can be meaningful when type/name already set; take whole restart if any signal.
-		if patch.Restart.Type != "" || patch.Restart.Name != "" || len(patch.Restart.Command) > 0 {
+		if patch.Restart.Type != "" || patch.Restart.Name != "" || len(patch.Restart.Command) > 0 || patch.Restart.Timeout != 0 {
 			out.Restart = patch.Restart
+			if out.Restart.Type == "" {
+				out.Restart.Type = base.Restart.Type
+			}
+			if out.Restart.Timeout == 0 {
+				out.Restart.Timeout = base.Restart.Timeout
+			}
 		} else if patch.Restart.ReloadOnly {
 			out.Restart.ReloadOnly = true
 		}
+	}
+	if patch.ApplyTimeoutOffset != 0 {
+		out.ApplyTimeoutOffset = patch.ApplyTimeoutOffset
 	}
 	if patch.Install.Mode != "" {
 		out.Install = patch.Install
@@ -372,6 +399,12 @@ func ApplyLocalToConfig(cfg Config, lc LocalConfig) Config {
 	}
 	if lc.Restart.Type != "" || lc.Restart.Name != "" || len(lc.Restart.Command) > 0 {
 		out.Restart = lc.Restart
+		if out.Restart.Timeout == 0 {
+			out.Restart.Timeout = cfg.Restart.Timeout
+		}
+	}
+	if lc.ApplyTimeoutOffset != 0 {
+		out.ApplyTimeoutOffset = lc.ApplyTimeoutOffset
 	}
 	if lc.StrictCertCheck != nil {
 		out.StrictCertCheck = *lc.StrictCertCheck

@@ -83,7 +83,9 @@ tlsherd_ca_file_src: files/ca.pem   # path relative to this playbook dir, or abs
 ## Notes
 
 - Re-running the playbook upgrades the binary (same version URL with `force: true`)
-  and refreshes config/unit; the service is restarted when those change.
+  and refreshes env/unit; the service is restarted when those change.
+- `agent.local.cfg` is written only when missing (`force: false`) so later UI
+  pushes are not overwritten by the playbook defaults.
 - Architecture is detected from `ansible_architecture` (`x86_64` → `amd64`,
   `aarch64` → `arm64`). Override with `tlsherd_agent_arch`.
 - For `restart.type=docker`, use the docker unit from `deploy/` and adjust the

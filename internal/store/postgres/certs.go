@@ -10,7 +10,7 @@ import (
 	"github.com/kogonia/tlsherd/internal/domain"
 )
 
-const certCols = `id, fingerprint_sha256, subject_cn, sans, issuer_cn, serial, not_before, not_after,
+const certCols = `id, fingerprint_sha256, leaf_sha256, subject_cn, sans, issuer_cn, serial, not_before, not_after,
 	key_algo, key_bits, cert_path, key_path, chain_path, uploaded_at, uploaded_by`
 
 func scanCertificate(r rowScanner) (domain.Certificate, error) {
@@ -18,7 +18,7 @@ func scanCertificate(r rowScanner) (domain.Certificate, error) {
 		c    domain.Certificate
 		sans []byte
 	)
-	err := r.Scan(&c.ID, &c.FingerprintSHA256, &c.SubjectCN, &sans, &c.IssuerCN, &c.Serial,
+	err := r.Scan(&c.ID, &c.FingerprintSHA256, &c.LeafSHA256, &c.SubjectCN, &sans, &c.IssuerCN, &c.Serial,
 		&c.NotBefore, &c.NotAfter, &c.KeyAlgo, &c.KeyBits, &c.CertPath, &c.KeyPath,
 		&c.ChainPath, &c.UploadedAt, &c.UploadedBy)
 	if err != nil {
@@ -47,12 +47,14 @@ func (s *Store) UpsertCertificate(ctx context.Context, c *domain.Certificate) er
 		return fmt.Errorf("postgres: encode sans: %w", err)
 	}
 	err = s.q.QueryRow(ctx, `
-		INSERT INTO certificates (id, fingerprint_sha256, subject_cn, sans, issuer_cn, serial,
+		INSERT INTO certificates (id, fingerprint_sha256, leaf_sha256, subject_cn, sans, issuer_cn, serial,
 			not_before, not_after, key_algo, key_bits, cert_path, key_path, chain_path,
 			uploaded_at, uploaded_by)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, COALESCE($14, now()), $15)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, COALESCE($15, now()), $16)
 		ON CONFLICT (fingerprint_sha256) DO UPDATE
-		SET subject_cn = EXCLUDED.subject_cn,
+		SET leaf_sha256 = CASE WHEN EXCLUDED.leaf_sha256 <> '' THEN EXCLUDED.leaf_sha256
+		                       ELSE certificates.leaf_sha256 END,
+		    subject_cn = EXCLUDED.subject_cn,
 		    sans = EXCLUDED.sans,
 		    issuer_cn = EXCLUDED.issuer_cn,
 		    serial = EXCLUDED.serial,
@@ -65,7 +67,7 @@ func (s *Store) UpsertCertificate(ctx context.Context, c *domain.Certificate) er
 		                    ELSE certificates.key_path END,
 		    chain_path = EXCLUDED.chain_path
 		RETURNING id, uploaded_at, uploaded_by`,
-		newID(c.ID), c.FingerprintSHA256, c.SubjectCN, sansJSON, c.IssuerCN, c.Serial,
+		newID(c.ID), c.FingerprintSHA256, c.LeafSHA256, c.SubjectCN, sansJSON, c.IssuerCN, c.Serial,
 		c.NotBefore, c.NotAfter, c.KeyAlgo, c.KeyBits, c.CertPath, c.KeyPath, c.ChainPath,
 		timeOrNil(c.UploadedAt), c.UploadedBy,
 	).Scan(&c.ID, &c.UploadedAt, &c.UploadedBy)
@@ -126,13 +128,13 @@ func (s *Store) ListExpiringCertificates(ctx context.Context, before time.Time) 
 
 // Domain certificates
 
-const domainCertCols = `id, domain_id, certificate_id, version, is_current, deploy_asap, activated_at,
+const domainCertCols = `id, domain_id, certificate_id, version, is_current, deploy_asap, resubmit_generation, activated_at,
 	deactivated_at, activated_by, reason`
 
 func scanDomainCertificate(r rowScanner) (domain.DomainCertificate, error) {
 	var dc domain.DomainCertificate
 	err := r.Scan(&dc.ID, &dc.DomainID, &dc.CertificateID, &dc.Version, &dc.IsCurrent, &dc.DeployASAP,
-		&dc.ActivatedAt, &dc.DeactivatedAt, &dc.ActivatedBy, &dc.Reason)
+		&dc.ResubmitGeneration, &dc.ActivatedAt, &dc.DeactivatedAt, &dc.ActivatedBy, &dc.Reason)
 	return dc, err
 }
 
@@ -172,8 +174,8 @@ func (s *Store) ActivateDomainCertificate(ctx context.Context, dc *domain.Domain
 
 		row := q.QueryRow(ctx, `
 			INSERT INTO domain_certificates
-				(id, domain_id, certificate_id, version, is_current, deploy_asap, activated_at, activated_by, reason)
-			VALUES ($1, $2, $3, $4, true, $5, $6, $7, $8)
+				(id, domain_id, certificate_id, version, is_current, deploy_asap, resubmit_generation, activated_at, activated_by, reason)
+			VALUES ($1, $2, $3, $4, true, $5, 0, $6, $7, $8)
 			ON CONFLICT (domain_id, version) DO UPDATE
 			SET is_current = true,
 			    deploy_asap = EXCLUDED.deploy_asap,
@@ -261,6 +263,13 @@ func (s *Store) SetDomainCertificateDeployASAP(ctx context.Context, domainID uui
 	return execOne(ctx, s.q, "set domain certificate deploy_asap", `
 		UPDATE domain_certificates SET deploy_asap = $2
 		WHERE domain_id = $1 AND is_current`, domainID, deployASAP)
+}
+
+// BumpDomainCertificateResubmit increments resubmit_generation on the current domain certificate.
+func (s *Store) BumpDomainCertificateResubmit(ctx context.Context, domainID uuid.UUID) error {
+	return execOne(ctx, s.q, "bump domain certificate resubmit", `
+		UPDATE domain_certificates SET resubmit_generation = resubmit_generation + 1
+		WHERE domain_id = $1 AND is_current`, domainID)
 }
 
 // CountDomainServersWithSuccessfulApply counts distinct assigned servers that

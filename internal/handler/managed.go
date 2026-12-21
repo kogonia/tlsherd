@@ -267,6 +267,19 @@ func (h *Handler) setManagedDeployASAP(w http.ResponseWriter, r *http.Request, u
 	writeJSON(w, http.StatusOK, out)
 }
 
+func (h *Handler) resubmitManagedCert(w http.ResponseWriter, r *http.Request, u *domain.User) {
+	id, ok := h.pathUUID(w, r, "id")
+	if !ok {
+		return
+	}
+	out, err := h.svc.ResubmitManagedCertificate(r.Context(), u, id)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
 // ---------------------------------------------------------------------------
 // Monitor settings (admin)
 
