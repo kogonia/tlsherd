@@ -1,7 +1,7 @@
 ---
 # Defaults for [tlsherd_agents]. Override per host or with -e.
 
-tlsherd_agent_version: "v0.1.2"
+tlsherd_agent_version: "v0.1.3"
 tlsherd_server_url: "https://tlsherd.domain.com:8444"
 
 tlsherd_bin_dir: /usr/local/bin
